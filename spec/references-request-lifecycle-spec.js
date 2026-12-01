@@ -80,6 +80,24 @@ describe("References request lifecycle", () => {
     expect(asked).toEqual([2]);
   });
 
+  it("observes buffer cursor changes when the editor exposes that channel", async () => {
+    editor.onDidChangeCursorBufferPosition = (callback) => emitter.on("buffer-cursor", callback);
+    const readiness = deferred();
+    provider = createProvider(() => readiness.promise);
+    const result = provider.findReferences(editor, new Point(0, 2));
+    const signal = provider.abortController.signal;
+
+    emitter.emit("cursor");
+    expect(signal.aborted).toBeFalse();
+    emitter.emit("buffer-cursor");
+    expect(signal.aborted).toBeTrue();
+
+    const request = jasmine.createSpy("request").and.resolveTo([location]);
+    readiness.resolve([session(request)]);
+    expect(await result).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("cancels startup and releases request subscriptions when disposed", async () => {
     const readiness = deferred();
     const request = jasmine.createSpy("request").and.resolveTo([location]);
