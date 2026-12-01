@@ -520,7 +520,7 @@ describe("Installation I/O ownership", () => {
     fs.writeFileSync(path.join(source, "first"), Buffer.alloc(65536, "a"));
     fs.writeFileSync(path.join(source, "second"), "later bytes");
     const archive = path.join(scratch, "server.tar.gz");
-    tar.c({ file: archive, cwd: source, gzip: true, sync: true }, ["first", "second"]);
+    tar.createSync({ file: archive, cwd: source, gzip: true }, ["first", "second"]);
     const aborted = Object.getOwnPropertyDescriptor(
       Object.getPrototypeOf(owner.signal),
       "aborted",

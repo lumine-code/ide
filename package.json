@@ -251,7 +251,7 @@
   "dependencies": {
     "picomatch": "^4.0.7",
     "semver": "^7.8.6",
-    "tar": "^7.5.24",
+    "tar": "^8.0.4",
     "vscode-jsonrpc": "^10.0.2",
     "xz-decompress": "^0.2.3",
     "yauzl": "^3.4.0"
