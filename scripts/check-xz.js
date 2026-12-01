@@ -18,9 +18,8 @@ const createArchive = async (archive, source, entries) => {
   // Node creates UTF-8 tar headers; Windows bsdtar otherwise changes emoji to
   // underscores before our decoder ever sees the compressed archive.
   stage = `create UTF-8 tar fixture ${path.basename(archive)}`;
-  // Tiny fixtures need no parallel pack jobs. Synchronous packing also avoids
-  // an intermittent Node tar 7.x write-after-end race during fixture cleanup.
-  tar.c({ file: raw, cwd: source, portable: true, sync: true }, entries);
+  // Finish writing the raw archive before invoking the compressor.
+  tar.createSync({ file: raw, cwd: source, portable: true }, entries);
   await compressRaw(archive, raw);
 };
 const compressRaw = async (archive, raw) => {
