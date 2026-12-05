@@ -33,7 +33,7 @@ module.exports = {
     {
       id: "scene-1",
       file: "demo.png",
-      caption: "Inspect the active TypeScript language-server session.",
+      caption: "Open the project diagnostics reported by the running TypeScript language server.",
       timeout: 60000,
       async run(context) {
         const { lumine, state } = context;
@@ -75,12 +75,18 @@ module.exports = {
           lumine.views.getView(state.editor).focus();
         }
         {
-          lumine.commands.dispatch(lumine.views.getView(state.editor), "hover:dismiss");
-          lumine.commands.dispatch(lumine.views.getView(state.editor), "ide:servers");
+          const editorView = lumine.views.getView(state.editor);
+          lumine.commands.dispatch(editorView, "hover:dismiss");
+          lumine.workspace.getBottomDock().setState({ size: 160 });
+          if (!lumine.commands.dispatch(editorView, "ide:show-problems"))
+            throw new Error("The IDE Problems command was unavailable");
         }
       },
-      ready() {
-        return Boolean(document.body.innerText.includes("TypeScript Language Server"));
+      ready({ state }) {
+        return Boolean(
+          document.querySelector(".diagnostics")?.innerText.includes(state.evidence.diagnostic) &&
+          document.querySelector(".diagnostics-status-project:not([hidden])"),
+        );
       },
     },
   ],
