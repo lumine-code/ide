@@ -15,7 +15,7 @@ Coordinates language-server adapters, starts sessions lazily when matching edito
 - **Inspection**: exposes server state, capabilities, documents, diagnostics, logs and lifecycle actions through the server list and status bar.
 - **Activity**: reports server startup, slow requests and server-reported background work through the shared busy indicator, keeping concurrent operations independent.
 
-![Inspect the active TypeScript language-server session.](.github/demo.png)
+![Open the project diagnostics reported by the running TypeScript language server.](.github/demo.png)
 
 ## Installation
 
