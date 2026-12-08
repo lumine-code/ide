@@ -38,7 +38,10 @@ describe("Cooperative diagnostic preparation", () => {
     expect(copies).toBe(1);
     expect(queued.size).toBe(1);
     drain();
-    expect(await pending).toEqual(Array(5).fill({ message: "x" }));
+    expect(await pending).toEqual({
+      diagnostics: Array(5).fill({ message: "x" }),
+      omittedCount: 0,
+    });
   });
 
   it("cancels a partially cloned report and releases its scheduled continuation", async () => {
@@ -77,7 +80,7 @@ describe("Cooperative diagnostic preparation", () => {
     const pending = preparation.prepare([{ items }], options);
     items.length = 0;
     drain();
-    const result = await pending;
+    const { diagnostics: result } = await pending;
     expect(result).toEqual([item, item]);
     result[0].data.value++;
     expect(result[1].data.value).toBe(1);
@@ -89,7 +92,7 @@ describe("Cooperative diagnostic preparation", () => {
       b = { message: "b" };
     const pending = preparation.prepare([{ items: [a, a] }, { items: [a, b, b] }], options);
     drain();
-    expect(await pending).toEqual([a, a, b, b]);
+    expect(await pending).toEqual({ diagnostics: [a, a, b, b], omittedCount: 0 });
   });
 
   it("retains even a falsy thrown error as a rejection", async () => {

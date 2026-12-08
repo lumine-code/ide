@@ -18,6 +18,12 @@ A working [language-server setup](language-servers.md#installation) uses `ide` a
 
 Every package in the table is optional and available under **Settings → Install**.
 
+## Diagnostic limits
+
+Each language-server session can show up to 256 diagnostics per document. Errors take precedence over warnings, information and hints. Diagnostics of equal severity keep their report order. The Problems view shows how many diagnostics were omitted alongside the displayed results.
+
+Each session also shares 4,096 diagnostic slots across its workspace reports, including partial responses and unchanged results from earlier requests. Workspace reports get slots as they are accepted. Replacing or clearing a report releases its unused slots. An unchanged response preserves its previous selection and omitted count until the server sends a full replacement. Document push and pull reports can still show diagnostics when the workspace slots are all in use.
+
 ## Documentation and context help
 
 `documentation-view` collects contextual help from providers and shows it in a persistent dock. Run `documentation-view:open` in an editor to request documentation, types, and diagnostics at the cursor. The panel opens without taking focus and keeps that answer when the cursor moves or you switch files. Its header identifies the source file and position and indicates when the source has changed or closed. Refresh requests help at that saved position, clamped to the current buffer after edits; Clear removes the answer. Returning to the editor focuses the currently active editor.

@@ -129,7 +129,7 @@ test("ServerSession forwards IPC runtime arguments through fork options, never s
   const requireModule = (name) => {
     if (name === "lumine") return {};
     if (name === "crypto") return require("node:crypto");
-    if (name === "./clone-diagnostic") return require("../lib/clone-diagnostic");
+    if (name === "./diagnostic-budget") return require("../lib/diagnostic-budget");
     if (name === "./prepare-diagnostics") return require("../lib/prepare-diagnostics");
     if (name === "./document-budget") return require("../lib/document-budget");
     if (name === "./server-resolver") return require("../lib/server-resolver");

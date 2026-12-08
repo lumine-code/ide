@@ -1,6 +1,6 @@
 const Session = require("../lib/server-session");
 const C = require("../lib/converters");
-const preparation = require("../lib/prepare-diagnostics");
+const { DOCUMENT_LIMIT } = require("../lib/diagnostic-budget");
 
 describe("Diagnostic report publication", () => {
   const uri = "file:///diagnostic-publication.txt";
@@ -21,6 +21,8 @@ describe("Diagnostic report publication", () => {
         isTemporaryDocumentUri: () => false,
       },
       diagnosticReports: new Map(),
+      diagnosticRevision: 0,
+      workspaceDiagnosticItemCount: 0,
       manager: {
         publishDiagnostics(owner, event, collected) {
           events.push({ owner, event, collected });
@@ -87,12 +89,58 @@ describe("Diagnostic report publication", () => {
     reports([{ document: { version: 2, items: [diagnostic("stale")] } }]);
     session.publishCollectedDiagnostics(uri, 3);
     expect(events[0].event.diagnostics).toEqual([]);
+    expect(events[0].event.omittedCount).toBe(0);
+  });
+
+  it("bounds push admission before cloning and keeps more severe diagnostics, even at the end", async () => {
+    const hint = { ...diagnostic("hint"), severity: 4 };
+    const hints = Array(100_000).fill(hint);
+    const dropped = hints.length - 4;
+    // This would fail if admission or preparation inspected the item's payload.
+    hints[dropped] = {
+      severity: 4,
+      get data() {
+        throw new Error("omitted payload");
+      },
+    };
+    const warning = { ...diagnostic("warning"), severity: 2 };
+    const error = { ...diagnostic("error"), severity: 1 };
+    const defaultSeverity = diagnostic("no severity");
+    const input = [...hints, warning, error, defaultSeverity];
+    expect(
+      await session.publishPushedDiagnostics({ uri, version: 3, diagnostics: input }),
+    ).toBeTrue();
+    expect(events[0].event.diagnostics).toEqual([
+      ...Array(DOCUMENT_LIMIT - 3).fill(hint),
+      warning,
+      error,
+      defaultSeverity,
+    ]);
+    expect(events[0].event.omittedCount).toBe(input.length - DOCUMENT_LIMIT);
+    const stored = session.diagnosticReports.get(C.uriKey(uri)).sources.get("push").push;
+    expect(stored.items.length).toBe(DOCUMENT_LIMIT);
+    expect(stored.omittedCount).toBe(input.length - DOCUMENT_LIMIT);
+  });
+
+  it("shares the document budget between current providers after deduplicating their retained items", async () => {
+    const warning = { ...diagnostic("warning"), severity: 2 };
+    const error = { ...diagnostic("error"), severity: 1 };
+    const other = { ...diagnostic("other warning"), severity: 2 };
+    reports([
+      { push: { version: 3, items: Array(DOCUMENT_LIMIT).fill(warning), omittedCount: 12 } },
+      { document: { version: 3, items: [structuredClone(warning), error, other] } },
+    ]);
+    expect(await session.publishCollectedDiagnostics(uri, 3)).toBeTrue();
+    expect(events[0].event.diagnostics).toEqual([
+      ...Array(DOCUMENT_LIMIT - 1).fill(warning),
+      error,
+    ]);
+    expect(events[0].event.omittedCount).toBe(14);
   });
 
   describe("cooperative preparation", () => {
     let editor;
-    const large = () =>
-      Array.from({ length: preparation.ASYNC_THRESHOLD + 7 }, (_, i) => diagnostic(String(i)));
+    const large = () => Array.from({ length: DOCUMENT_LIMIT }, (_, i) => diagnostic(String(i)));
     const publish = (items, version = 3) =>
       session.publishDiagnosticReport(uri, { kind: "full", items }, version);
 
@@ -126,7 +174,7 @@ describe("Diagnostic report publication", () => {
     });
 
     it("preserves provider deduplication across slices", async () => {
-      const items = large();
+      const items = large().slice(0, -2);
       const extra = diagnostic("other provider");
       reports([
         { document: { version: 3, items } },
@@ -138,11 +186,13 @@ describe("Diagnostic report publication", () => {
     });
 
     it("lets a synchronous clear supersede a pending large report", async () => {
-      const pending = publish(large());
+      const items = large();
+      const pending = publish([...items, ...items]);
       expect(publish([])).toBeTrue();
       expect(await pending).toBeFalse();
       expect(events.length).toBe(1);
       expect(events[0].event.diagnostics).toEqual([]);
+      expect(events[0].event.omittedCount).toBe(0);
     });
 
     it("only publishes the newest large report", async () => {
@@ -162,6 +212,45 @@ describe("Diagnostic report publication", () => {
       ).toBeTrue();
       expect(await pending).toBeTrue();
       expect(events.length).toBe(1);
+    });
+
+    it("republishes a cancelled workspace snapshot when the accepted result is unchanged", async () => {
+      editor = lumine.workspace.buildTextEditor();
+      session.documents.get(C.uriKey(uri)).editor = editor;
+      const items = large();
+      const initial = session.processWorkspaceDiagnosticItems([
+        { uri, version: null, kind: "full", resultId: "accepted", items: [...items, ...items] },
+      ]);
+      expect(session.previousWorkspaceDiagnosticResultIds()).toEqual([{ uri, value: "accepted" }]);
+      editor.insertText("new source before preparation finishes");
+      await initial;
+      expect(events.length).toBe(0);
+
+      await session.processWorkspaceDiagnosticItems([
+        { uri, version: null, kind: "unchanged", resultId: "unchanged" },
+      ]);
+      expect(session.previousWorkspaceDiagnosticResultIds()).toEqual([{ uri, value: "unchanged" }]);
+      expect(events.length).toBe(1);
+      expect(events[0].event.diagnostics).toEqual(items);
+      expect(events[0].event.omittedCount).toBe(DOCUMENT_LIMIT);
+    });
+
+    it("republishes retained pending diagnostics after an unrelated registration changes", async () => {
+      session.diagnosticTimers = new Map();
+      session.diagnosticProviders = () => [];
+      session.refreshDiagnostics = () => {};
+      const published = Promise.withResolvers();
+      session.manager.publishDiagnostics = (_session, event) => {
+        published.resolve(event);
+        return true;
+      };
+      const items = large();
+      const pending = publish([...items, ...items]);
+      session.resetDiagnosticPullState(["unrelated"]);
+      expect(await pending).toBeFalse();
+      const event = await published.promise;
+      expect(event.diagnostics).toEqual(items);
+      expect(event.omittedCount).toBe(DOCUMENT_LIMIT);
     });
 
     it("rejects even an unversioned report after its open buffer changes", async () => {

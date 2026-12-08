@@ -825,7 +825,7 @@ describe("ide package", () => {
     registration.dispose();
   });
 
-  it("keeps a replacement session's cell diagnostics when an older session is cleared", () => {
+  it("keeps a replacement session's truncated cell report when an older session is cleared", () => {
     const main = lumine.packages.getActivePackage("ide").mainModule;
     const C = require("../lib/converters");
     const notebookPath = require("path").resolve("proj", "replacement.ipynb");
@@ -861,13 +861,19 @@ describe("ide package", () => {
       });
 
     report(previous, "previous");
-    report(current, "replacement");
+    main.manager.publishDiagnostics(current, { uri, diagnostics: [], omittedCount: 42 });
     main.manager.clearDiagnosticsForSession(previous);
-    expect(delegate.setMessages.calls.mostRecent().args[1].map((m) => m.excerpt)).toEqual([
-      "replacement",
+    expect(delegate.setMessages.calls.mostRecent().args).toEqual([
+      notebookPath,
+      [],
+      { omittedCount: 42 },
     ]);
     main.manager.clearDiagnosticsForSession(current);
-    expect(delegate.setMessages.calls.mostRecent().args).toEqual([notebookPath, []]);
+    expect(delegate.setMessages.calls.mostRecent().args).toEqual([
+      notebookPath,
+      [],
+      { omittedCount: 0 },
+    ]);
     main.manager.workspaceDocuments.unbind(editor);
     registration.dispose();
   });

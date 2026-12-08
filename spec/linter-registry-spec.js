@@ -28,11 +28,17 @@ describe("ide linter registry lifecycle", () => {
     severity: 1,
     message,
   });
-  const publish = (adapter, message, uri = converters.pathToUri(path.resolve("main.sample"))) => {
+  const publish = (
+    adapter,
+    message,
+    uri = converters.pathToUri(path.resolve("main.sample")),
+    omittedCount = 0,
+  ) => {
     if (!sessions.has(adapter)) sessions.set(adapter, { adapter });
     return main.manager.publishDiagnostics(sessions.get(adapter), {
       uri,
       diagnostics: message ? [diagnostic(message)] : [],
+      omittedCount,
     });
   };
   const registerAdapter = (adapter) => {
@@ -108,17 +114,17 @@ describe("ide linter registry lifecycle", () => {
     expect(service.register).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps enabled sibling cell reports when another cell disables diagnostics", () => {
+  it("combines cell omission counts and hides the count of a disabled cell", () => {
     const notebookPath = path.resolve("mixed-cells.ipynb");
     const enabledEditor = { getRootScopeDescriptor: () => null };
-    const disabledEditor = { getRootScopeDescriptor: () => null };
+    const siblingEditor = { getRootScopeDescriptor: () => null };
     const record = {
       filePath: notebookPath,
-      cellIndexOf: (id) => ({ enabled: 0, disabled: 1 })[id] ?? -1,
+      cellIndexOf: (id) => ({ enabled: 0, sibling: 1 })[id] ?? -1,
     };
     for (const [cellId, editor] of [
       ["enabled", enabledEditor],
-      ["disabled", disabledEditor],
+      ["sibling", siblingEditor],
     ]) {
       main.manager.workspaceDocuments.bind(editor, {
         editor,
@@ -127,24 +133,37 @@ describe("ide linter registry lifecycle", () => {
         record,
       });
     }
+    let siblingEnabled = true;
     const adapter = registerAdapter(
       adapterFor("mixed-cells", {
         isFeatureAvailable: (feature, editor) =>
-          feature !== "diagnostics" || editor !== disabledEditor,
+          feature !== "diagnostics" || editor !== siblingEditor || siblingEnabled,
       }),
     );
     const service = registry();
     connect(service);
     const delegate = service.delegates[0];
-    publish(adapter, "enabled error", converters.cellUri(notebookPath, "enabled"));
-    for (const report of ["hidden error", null]) {
-      publish(adapter, report, converters.cellUri(notebookPath, "disabled"));
-      expect(delegate.setMessages.calls.mostRecent().args[1].map((m) => m.excerpt)).toEqual([
-        "enabled error",
-      ]);
-    }
+    const enabledUri = converters.cellUri(notebookPath, "enabled");
+    const siblingUri = converters.cellUri(notebookPath, "sibling");
+    publish(adapter, "enabled error", enabledUri, 10);
+    publish(adapter, null, siblingUri, 20);
+    const snapshot = () => {
+      const [, messages, { omittedCount }] = delegate.setMessages.calls.mostRecent().args;
+      return { excerpts: messages.map((message) => message.excerpt), omittedCount };
+    };
+    expect(snapshot()).toEqual({ excerpts: ["enabled error"], omittedCount: 30 });
+
+    siblingEnabled = false;
+    main.manager.emitter.emit("did-change-features", { adapter });
+    expect(snapshot()).toEqual({ excerpts: ["enabled error"], omittedCount: 10 });
+    siblingEnabled = true;
+    main.manager.emitter.emit("did-change-features", { adapter });
+    expect(snapshot()).toEqual({ excerpts: ["enabled error"], omittedCount: 30 });
+
+    main.manager.workspaceDocuments.unbind(siblingEditor);
+    publish(adapter, null, siblingUri);
+    expect(snapshot()).toEqual({ excerpts: ["enabled error"], omittedCount: 10 });
     main.manager.workspaceDocuments.unbind(enabledEditor);
-    main.manager.workspaceDocuments.unbind(disabledEditor);
   });
 
   it("reconnects a registry with current snapshots after diagnostics changed while disconnected", () => {
@@ -283,15 +302,15 @@ describe("ide linter registry lifecycle", () => {
       () => new Promise((resolve) => completions.push(resolve)),
     );
     const convert = spyOn(require("../lib/linter-messages"), "toLinterMessages").and.callThrough();
-    publish(adapter, "superseded");
-    publish(adapter, "latest");
+    publish(adapter, null, undefined, 90000);
+    publish(adapter, "latest", undefined, 1400);
     completions[0](true);
     completions[1](false);
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
     expect(convert).not.toHaveBeenCalled();
     expect(service.delegates[0].setMessages.calls.allArgs()).toEqual([
-      [path.resolve("main.sample"), []],
+      [path.resolve("main.sample"), [], { omittedCount: 0 }],
     ]);
     expect(main.manager.allDiagnostics()[0].diagnostics[0].message).toBe("latest");
 
@@ -300,6 +319,9 @@ describe("ide linter registry lifecycle", () => {
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
     expect(service.delegates[0].setMessages.calls.mostRecent().args[1][0].excerpt).toBe("latest");
+    expect(service.delegates[0].setMessages.calls.mostRecent().args[2]).toEqual({
+      omittedCount: 1400,
+    });
   });
 
   it("rejects late scope results after a clear or registry disposal", async () => {

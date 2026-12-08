@@ -277,6 +277,10 @@ describe("LSP diagnostics linter mapping", () => {
     it("keeps the known tags when an unknown one rides along", () => {
       expect(tagsOf([2, 99])).toEqual(["deprecated"]);
     });
+
+    it("only emits a marker tag once even when the server repeats it", () => {
+      expect(tagsOf([1, 1, 2, 2, 2])).toEqual(["unnecessary", "deprecated"]);
+    });
   });
 
   it("returns an empty batch to clear stale messages", () => {

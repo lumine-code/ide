@@ -6,7 +6,7 @@ const runtime = require("../lib/linter-bridge-runtime")({ C, Messages });
 
 describe("Cooperative diagnostic presentation", () => {
   let editor, manager, bridge, delegate, session, uri, entry, finishConversion, pending;
-  const diagnostics = (count = 512) =>
+  const diagnostics = (count = 256) =>
     Array.from({ length: count }, (_, index) => ({
       message: `diagnostic ${index}`,
       severity: 2,
@@ -65,6 +65,7 @@ describe("Cooperative diagnostic presentation", () => {
     return result;
   }
   it("prepares a complete report asynchronously and passes cancellation to capable delegates", async () => {
+    entry.omittedCount = 10000;
     const result = runtime.publish.call(bridge, entry);
     pending.push(result);
     expect(delegate.setMessagesAsync).not.toHaveBeenCalled();
@@ -74,6 +75,7 @@ describe("Cooperative diagnostic presentation", () => {
     const [file, messages, options] = delegate.setMessagesAsync.calls.mostRecent().args;
     expect(file).toBe(editor.getPath());
     expect(messages).toEqual(Messages.toLinterMessages(uri, entry.diagnostics).messages);
+    expect(options.omittedCount).toBe(10000);
     expect(options.signal.aborted).toBe(false);
     expect(bridge.pending.size).toBe(0);
   });
@@ -85,8 +87,33 @@ describe("Cooperative diagnostic presentation", () => {
   });
   it("supports registry implementations exposing only the synchronous service", async () => {
     delete delegate.setMessagesAsync;
+    entry.omittedCount = 90;
     await runtime.publish.call(bridge, entry);
-    expect(delegate.setMessages.calls.mostRecent().args[1].length).toBe(512);
+    const [, messages, options] = delegate.setMessages.calls.mostRecent().args;
+    expect(messages.length).toBe(256);
+    expect(options).toEqual({ omittedCount: 90 });
+  });
+  it("keeps ownership of an empty truncated report until cleared or replaced", () => {
+    entry.diagnostics = [];
+    entry.omittedCount = 2034;
+    runtime.publish.call(bridge, entry);
+    const args = (omittedCount) => [editor.getPath(), [], { omittedCount }];
+    expect(delegate.setMessages.calls.mostRecent().args).toEqual(args(2034));
+    expect(bridge.owners.get(session.adapter).get(C.uriKey(uri))).toBe(session);
+
+    manager.featureEnabled = () => false;
+    runtime.publish.call(bridge, entry);
+    expect(delegate.setMessages.calls.mostRecent().args).toEqual(args(0));
+    manager.featureEnabled = () => true;
+    runtime.publish.call(bridge, entry);
+    expect(delegate.setMessages.calls.mostRecent().args).toEqual(args(2034));
+
+    manager.diagnostics.delete(session);
+    runtime.publish.call(bridge, { session, uri, diagnostics: [] });
+    runtime.publish.call(bridge, entry);
+    expect(delegate.setMessages.calls.count()).toBe(4);
+    expect(delegate.setMessages.calls.mostRecent().args).toEqual(args(0));
+    expect(bridge.owners.has(session.adapter)).toBeFalse();
   });
   for (const invalidate of ["edit", "close", "feature", "replacement"]) {
     it(`does not publish a prepared report after ${invalidate}`, async () => {
@@ -104,14 +131,19 @@ describe("Cooperative diagnostic presentation", () => {
     });
   }
   it("a clearing report immediately wins over pending conversion", async () => {
+    entry.omittedCount = 50;
     const result = pauseConversion();
-    const clear = { ...entry, diagnostics: [] };
+    const clear = { session, uri, diagnostics: [] };
     manager.diagnostics.get(session).set(C.uriKey(uri), clear);
     runtime.publish.call(bridge, clear);
     finishConversion(Messages.toLinterMessages(uri, entry.diagnostics));
     await result;
     expect(delegate.setMessages.calls.count()).toBe(1);
-    expect(delegate.setMessages.calls.mostRecent().args[1]).toEqual([]);
+    expect(delegate.setMessages.calls.mostRecent().args).toEqual([
+      editor.getPath(),
+      [],
+      { omittedCount: 0 },
+    ]);
     expect(delegate.setMessagesAsync).not.toHaveBeenCalled();
   });
   it("retires a closed-file preparation when an editor opens before conversion finishes", async () => {

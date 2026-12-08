@@ -5,6 +5,7 @@ const LanguageServerManager = require("../lib/language-server-manager");
 const ServerSession = require("../lib/server-session");
 const SymbolProvider = require("../lib/symbol-provider");
 const C = require("../lib/converters");
+const { DOCUMENT_LIMIT, WORKSPACE_LIMIT } = require("../lib/diagnostic-budget");
 const { publishSession } = require("./helpers/session-fixtures");
 
 const FIXTURE = path.join(__dirname, "fixtures", "fake-server.js");
@@ -913,6 +914,51 @@ describe("ServerSession against a fake server", () => {
     expect(session.previousWorkspaceDiagnosticResultIds()).toEqual([{ uri, value: "w2" }]);
   });
 
+  it("keeps truncated pull diagnostics and their result ID until the server replaces them", async () => {
+    const filePath = path.join(tempDir, "truncated-pull.js");
+    const uri = C.pathToUri(filePath);
+    fs.writeFileSync(filePath, "const broken = ;\n");
+    const items = [
+      ...Array(DOCUMENT_LIMIT).fill({ message: "hint", severity: 4 }),
+      { message: "error" },
+    ];
+    const session = await startSession({
+      capabilities: { textDocumentSync: 2, diagnosticProvider: {} },
+      responseSequences: {
+        "textDocument/diagnostic": [
+          { kind: "full", resultId: "full", items },
+          { kind: "unchanged", resultId: "same" },
+          { kind: "full", resultId: "clear", items: [] },
+        ],
+      },
+    });
+    manager.adapters.set(session.adapter.id, session.adapter);
+    const editor = await lumine.workspace.open(filePath);
+    await session.openEditor(editor);
+    const entry = () => manager.diagnostics.get(session)?.get(C.uriKey(uri));
+    const document = session.documents.get(C.uriKey(uri));
+    await until(() => entry()?.omittedCount === 1);
+    expect(entry().diagnostics.length).toBe(DOCUMENT_LIMIT);
+    expect(entry().diagnostics.at(-1)).toEqual({ message: "error" });
+    const initial = entry();
+
+    await session.pullDiagnostics(document);
+    expect(entry()).toBe(initial);
+    expect(document.diagnosticResultId).toBe("same");
+
+    await session.pullDiagnostics(document);
+    expect(entry().diagnostics).toEqual([]);
+    expect(entry().omittedCount).toBe(0);
+    const requests = (await receivedMessages(session)).filter(
+      ({ method }) => method === "textDocument/diagnostic",
+    );
+    expect(requests.map(({ params }) => params.previousResultId)).toEqual([
+      undefined,
+      "full",
+      "same",
+    ]);
+  });
+
   it("retries cancelled diagnostics unless the server declines another request", async () => {
     const filePath = path.join(tempDir, "retry.js");
     const uri = C.pathToUri(filePath);
@@ -1199,6 +1245,59 @@ describe("ServerSession against a fake server", () => {
       { uri, version: 1, kind: "full", resultId: "stale-workspace", items: [] },
     ]);
     expect(session.previousWorkspaceDiagnosticResultIds()).toEqual([]);
+  });
+
+  it("holds one workspace budget across partial batches, providers and unchanged refreshes", async () => {
+    const session = createSession();
+    session.state = "running";
+    manager.adapters.set(session.adapter.id, session.adapter);
+    const report = (index, size = DOCUMENT_LIMIT) => ({
+      uri: C.pathToUri(path.join(tempDir, `workspace-budget-${index}.js`)),
+      kind: "full",
+      resultId: `workspace-${index}`,
+      items: Array(size).fill({ message: `diagnostic ${index}` }),
+    });
+    const reports = Array.from({ length: WORKSPACE_LIMIT / DOCUMENT_LIMIT }, (_, index) =>
+      report(index),
+    );
+    const first = reports[0];
+    const overflow = report("overflow");
+    const entry = (uri) => manager.diagnostics.get(session)?.get(C.uriKey(uri));
+    await session.processWorkspaceDiagnosticItems(reports.slice(0, 1));
+    await session.processWorkspaceDiagnosticItems(reports.slice(1), "dynamic:other");
+    await session.processWorkspaceDiagnosticItems([overflow]);
+    expect(session.workspaceDiagnosticItemCount).toBe(WORKSPACE_LIMIT);
+    expect(entry(overflow.uri).diagnostics).toEqual([]);
+    expect(entry(overflow.uri).omittedCount).toBe(DOCUMENT_LIMIT);
+    expect(session.previousWorkspaceDiagnosticResultIds("static")).toContain({
+      uri: overflow.uri,
+      value: overflow.resultId,
+    });
+
+    // At capacity, a full replacement can reuse its own slots and free the rest.
+    await session.processWorkspaceDiagnosticItems([{ ...first, items: [{ message: "new" }] }]);
+    expect(entry(first.uri).diagnostics).toEqual([{ message: "new" }]);
+    expect(session.workspaceDiagnosticItemCount).toBe(WORKSPACE_LIMIT - DOCUMENT_LIMIT + 1);
+    const unchanged = { uri: overflow.uri, kind: "unchanged", resultId: "still-overflow" };
+    const admitted = entry(overflow.uri);
+    await session.processWorkspaceDiagnosticItems([unchanged]);
+    await session.processWorkspaceDiagnosticItems([overflow], "static", () => false);
+    expect(entry(overflow.uri)).toBe(admitted);
+    expect(session.previousWorkspaceDiagnosticResultIds("static")).toContain({
+      uri: overflow.uri,
+      value: unchanged.resultId,
+    });
+
+    session.clearDiagnosticReportsForUri(first.uri);
+    await session.processWorkspaceDiagnosticItems([overflow]);
+    expect(entry(overflow.uri).diagnostics.length).toBe(DOCUMENT_LIMIT);
+    expect(entry(overflow.uri).omittedCount).toBe(0);
+    expect(session.workspaceDiagnosticItemCount).toBe(WORKSPACE_LIMIT);
+    session.resetDiagnosticPullState(["other"]);
+    expect(session.workspaceDiagnosticItemCount).toBe(DOCUMENT_LIMIT);
+    expect(session.previousWorkspaceDiagnosticResultIds()).toEqual([
+      { uri: overflow.uri, value: overflow.resultId },
+    ]);
   });
 
   it("yields during workspace bursts while preserving ordered result IDs", async () => {
@@ -3039,6 +3138,25 @@ describe("ServerSession against a fake server", () => {
     expect(contexts[0].editor).toBe(editor);
     expect(contexts[0].session).toBe(session);
     expect(contexts[0].uri).toContain("filtered.js");
+  });
+
+  it("keeps adapter replacements within the admitted diagnostic slots", async () => {
+    const uri = C.pathToUri(path.join(tempDir, "transformed-diagnostics.js"));
+    const session = await startSession(
+      {},
+      {
+        transformDiagnostics(items) {
+          items.push({ message: "error replacing a hint", severity: 1 });
+          return items;
+        },
+      },
+    );
+    expect(
+      manager.publishDiagnostics(session, { uri, diagnostics: [{ message: "hint", severity: 4 }] }),
+    ).toBeTrue();
+    const entry = manager.diagnostics.get(session).get(C.uriKey(uri));
+    expect(entry.diagnostics).toEqual([{ message: "error replacing a hint", severity: 1 }]);
+    expect(entry.omittedCount).toBe(1);
   });
 
   it("routes $/progress to the busy provider", async () => {
