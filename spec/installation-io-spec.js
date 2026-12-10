@@ -231,14 +231,12 @@ describe("Installation I/O ownership", () => {
   it("waits for the cancelled npm process tree to close before releasing staging", async () => {
     const started = deferred();
     const child = new EventEmitter();
+    const helper = new EventEmitter();
     child.pid = 123;
     child.kill = jasmine.createSpy("kill");
     if (process.platform !== "win32") spyOn(process, "kill");
-    spyOn(childProcess, "execFile").and.callFake((_command, _args, _options, done) => {
-      done();
-      return new EventEmitter();
-    });
-    spyOn(childProcess, "spawn").and.callFake((_command, args, options) => {
+    const spawn = spyOn(childProcess, "spawn").and.callFake((command, args, options) => {
+      if (command === "taskkill") return helper;
       expect(args[1]).toBe(process.platform === "win32" ? '"server@^1 || ^2"' : "server@^1 || ^2");
       expect(options.detached).toBe(process.platform !== "win32");
       started.resolve();
@@ -259,18 +257,42 @@ describe("Installation I/O ownership", () => {
     await Promise.resolve();
     expect(settled).toBe(false);
     if (process.platform === "win32") {
-      const kill = childProcess.execFile.calls
-        .allArgs()
-        .find(([command]) => command === "taskkill");
-      expect(kill.slice(0, 3)).toEqual([
-        "taskkill",
-        ["/PID", "123", "/T", "/F"],
-        { windowsHide: true },
-      ]);
-      expect(typeof kill[3]).toBe("function");
+      expect(spawn).toHaveBeenCalledWith("taskkill", ["/PID", "123", "/T", "/F"], {
+        windowsHide: true,
+        stdio: "ignore",
+      });
     } else {
       expect(process.kill).toHaveBeenCalledWith(-123, "SIGKILL");
     }
+    child.emit("close", null, "SIGKILL");
+    if (process.platform === "win32") {
+      await sleep(0);
+      expect(settled).toBe(false);
+      helper.emit("close", 0, null);
+      expect(child.kill).not.toHaveBeenCalled();
+    }
+    await expectAsync(pending).toBeRejectedWith(owner.signal.reason);
+  });
+
+  it("falls back to killing npm on Windows when the tree helper fails", async () => {
+    if (process.platform !== "win32") return;
+    const started = deferred();
+    const child = new EventEmitter();
+    const helper = new EventEmitter();
+    child.pid = 123;
+    child.kill = jasmine.createSpy("kill");
+    spyOn(childProcess, "spawn").and.callFake((command) => {
+      if (command === "taskkill") return helper;
+      started.resolve();
+      return child;
+    });
+    const pending = api.npmInstallPackage("server", "1.0.0", scratch);
+    await started.promise;
+    owner.abort();
+
+    helper.emit("error", new Error("Could not start taskkill"));
+    helper.emit("close", 1, null);
+    expect(child.kill).toHaveBeenCalledOnceWith("SIGKILL");
     child.emit("close", null, "SIGKILL");
     await expectAsync(pending).toBeRejectedWith(owner.signal.reason);
   });
@@ -356,7 +378,8 @@ describe("Installation I/O ownership", () => {
     );
     const spawn = childProcess.spawn;
     let child;
-    spyOn(childProcess, "spawn").and.callFake((_command, _args, options) => {
+    spyOn(childProcess, "spawn").and.callFake((command, args, options) => {
+      if (command === "taskkill") return spawn(command, args, options);
       child = spawn(process.execPath, [parent, descendant, ready, late, trigger], {
         ...options,
         shell: false,
