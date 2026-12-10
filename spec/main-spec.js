@@ -677,6 +677,31 @@ describe("ide package", () => {
     expect(main.manager.fileOperations.executor).toBe(null);
   });
 
+  it("restores the previous registered file-operation executor for subsequent requests", () => {
+    const main = lumine.packages.getActivePackage("ide").mainModule;
+    const hub = lumine.packages.serviceHub;
+    const earlier = { prepare() {} };
+    const later = { prepare() {} };
+    const first = hub.provide("file-operations.executor", "1.0.0", earlier);
+    const second = hub.provide("file-operations.executor", "1.0.0", later);
+    let duplicate;
+    try {
+      expect(main.manager.fileOperations.executor).toBe(later);
+      second.dispose();
+      expect(main.manager.fileOperations.executor).toBe(earlier);
+
+      duplicate = hub.provide("file-operations.executor", "1.0.0", earlier);
+      duplicate.dispose();
+      expect(main.manager.fileOperations.executor).toBe(earlier);
+      first.dispose();
+      expect(main.manager.fileOperations.executor).toBeNull();
+    } finally {
+      duplicate?.dispose();
+      second.dispose();
+      first.dispose();
+    }
+  });
+
   it("takes only the transient half of busy-signal", () => {
     const main = lumine.packages.getActivePackage("ide").mainModule;
     const signal = makeBusySignal();

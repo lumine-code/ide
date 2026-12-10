@@ -46,7 +46,11 @@ describe("ide linter registry lifecycle", () => {
     return adapter;
   };
   const connect = (service) => {
-    const registration = main.consumeLinterRegistry(service.register);
+    const registration = lumine.packages.serviceHub.provide(
+      "linter.registry",
+      "1.0.0",
+      service.register,
+    );
     registrations.add(registration);
     return registration;
   };
@@ -201,6 +205,48 @@ describe("ide linter registry lifecycle", () => {
     );
     nextEdge.dispose();
     expect(next.delegates[0].dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("rebuilds the previous live bridge and publishes only current diagnostics to it", () => {
+    const adapter = registerAdapter(adapterFor("fallback"));
+    const earlier = registry();
+    const first = connect(earlier);
+    publish(adapter, "before replacement");
+    const later = registry();
+    const second = connect(later);
+    publish(adapter, "with replacement");
+
+    second.dispose();
+    expect(earlier.delegates.length).toBe(2);
+    const [retired, restored] = earlier.delegates;
+    const detached = later.delegates[0];
+    expect(retired.dispose).toHaveBeenCalledTimes(1);
+    expect(detached.dispose).toHaveBeenCalledTimes(1);
+    expect(restored.setMessages.calls.mostRecent().args[1][0].excerpt).toBe("with replacement");
+
+    publish(adapter, "after restoration");
+    expect(restored.setMessages.calls.mostRecent().args[1][0].excerpt).toBe("after restoration");
+    expect(retired.setMessages.calls.mostRecent().args[1][0].excerpt).toBe("before replacement");
+    expect(detached.setMessages.calls.mostRecent().args[1][0].excerpt).toBe("with replacement");
+    first.dispose();
+    expect(restored.dispose).toHaveBeenCalledTimes(1);
+    expect(main.linterBridge).toBeNull();
+  });
+
+  it("does not rebuild a bridge when two leases register the same registry function", () => {
+    registerAdapter(adapterFor("identical"));
+    const service = registry();
+    const first = connect(service);
+    const second = connect(service);
+    const bridge = main.linterBridge;
+
+    second.dispose();
+    expect(main.linterBridge).toBe(bridge);
+    expect(service.register).toHaveBeenCalledTimes(1);
+    expect(service.delegates[0].dispose).not.toHaveBeenCalled();
+    first.dispose();
+    expect(service.delegates[0].dispose).toHaveBeenCalledTimes(1);
+    expect(main.linterBridge).toBeNull();
   });
 
   it("removes notebook buckets on unregistration and rejects diagnostics from the removed generation", async () => {

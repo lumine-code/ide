@@ -217,6 +217,72 @@ describe("Workspace file-operation lifecycle coordination", () => {
     expect(operations.executionGates.size).toBe(0);
   });
 
+  for (const beforeWill of [false, true]) {
+    it(`settles a retiring executor's own step when its did listener is detached ${beforeWill ? "before" : "after"} the will event`, async () => {
+      const earlier = lifecycleExecutor();
+      const newer = lifecycleExecutor();
+      const operation = { kind: "create", path: filePath };
+      const result = { status: "applied", effects: [operation] };
+      const entered = deferred();
+      const mayFinish = deferred();
+      const effects = spyOn(operations, "publishEffects").and.callThrough();
+      const executeNext = jasmine.createSpy("executeNext").and.callFake(async () => {
+        if (!beforeWill) newer.emitWill({ id: 1, operation });
+        entered.resolve();
+        await mayFinish.promise;
+        if (beforeWill) newer.emitWill({ id: 1, operation });
+        await newer.emitDid({ id: 1, result });
+        return result;
+      });
+      operations.setExecutor(newer);
+      const pending = operations.executeStep(
+        { fileOperationsExecutor: newer, filePlan: { executeNext } },
+        { operation },
+      );
+      try {
+        await entered.promise;
+        operations.setExecutor(earlier);
+        expect(newer.will.size).toBe(1);
+        expect(earlier.will.size).toBe(1);
+        // The retiring provider can detach its listeners while its plan is running.
+        newer.did.clear();
+        if (!beforeWill) newer.will.clear();
+      } finally {
+        mayFinish.resolve();
+      }
+
+      await expectAsync(pending).toBeRejectedWithError(
+        "File operation service became unavailable.",
+      );
+      expect(executeNext).toHaveBeenCalledTimes(1);
+      expect(effects).toHaveBeenCalledOnceWith(result.effects, { suppressProjectEvents: false });
+      const token = documents.suppressPathChanges.calls.mostRecent().args[1];
+      expect(documents.reattachPaths).toHaveBeenCalledOnceWith(token);
+      expect(documents.releasePaths).toHaveBeenCalledOnceWith(token);
+      expect(operations.executionGates.size).toBe(0);
+      expect(operations.executionRequests).toEqual([]);
+      expect(newer.will.size).toBe(0);
+      expect(operations.executor).toBe(earlier);
+    });
+  }
+
+  it("refuses to submit a captured step if its executor changes during the mutation guard", async () => {
+    const older = lifecycleExecutor();
+    const newer = lifecycleExecutor();
+    const executeNext = jasmine.createSpy("executeNext");
+    operations.setExecutor(older);
+    const request = operations.executeStep(
+      { fileOperationsExecutor: older, filePlan: { executeNext } },
+      { operation: { kind: "create", path: filePath } },
+      { beforeMutation: () => operations.setExecutor(newer) },
+    );
+
+    await expectAsync(request).toBeRejectedWithError("File operation service became unavailable.");
+    expect(executeNext).not.toHaveBeenCalled();
+    expect(operations.executionRequests).toEqual([]);
+    expect(operations.executionGates.size).toBe(0);
+  });
+
   it("ignores a lifecycle callback captured before another listener disposes it", () => {
     const executor = lifecycleExecutor();
     operations.setExecutor(executor);
