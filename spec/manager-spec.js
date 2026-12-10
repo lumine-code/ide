@@ -24,6 +24,97 @@ const lspRange = (row, start, end) => ({
   end: { line: row, character: end },
 });
 
+describe("LanguageServerManager ordinary reattachment", () => {
+  const file = (name) => ({ getPath: () => path.resolve(name) });
+
+  it("bounds independent work, keeps same-file order and attaches notebooks last", async () => {
+    const manager = Object.create(LanguageServerManager.prototype);
+    const first = file("shared.js");
+    const duplicate = file("shared.js");
+    const independent = Array.from({ length: 10 }, (_, index) => file(`document-${index}.js`));
+    const editors = [first, duplicate, ...independent];
+    const gates = new Map(editors.map((editor) => [editor, deferred()]));
+    let active = 0;
+    let peak = 0;
+    spyOn(lumine.workspace, "getTextEditors").and.returnValue(editors);
+    manager.attachEditor = jasmine.createSpy("attach editor").and.callFake(async (editor) => {
+      peak = Math.max(peak, ++active);
+      await gates.get(editor).promise;
+      active--;
+    });
+    manager.notebookDocuments = { reattachAll: jasmine.createSpy("attach notebooks") };
+
+    const pending = manager.reattachAll();
+    await flushPromises();
+    expect(manager.attachEditor.calls.count()).toBe(8);
+    expect(manager.attachEditor).not.toHaveBeenCalledWith(duplicate);
+    expect(manager.notebookDocuments.reattachAll).not.toHaveBeenCalled();
+
+    gates.get(first).resolve();
+    await flushPromises();
+    expect(manager.attachEditor).toHaveBeenCalledWith(duplicate);
+    for (const gate of gates.values()) gate.resolve();
+    await pending;
+
+    expect(peak).toBe(8);
+    expect(manager.attachEditor.calls.count()).toBe(editors.length);
+    expect(manager.notebookDocuments.reattachAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares the launch budget and sweeps again for requests made during a pass", async () => {
+    const manager = Object.create(LanguageServerManager.prototype);
+    const first = file("first.js");
+    const later = file("later.js");
+    const gate = deferred();
+    const editors = spyOn(lumine.workspace, "getTextEditors").and.returnValue([first]);
+    const events = [];
+    manager.attachEditor = async (editor) => {
+      events.push(editor);
+      await gate.promise;
+    };
+    manager.notebookDocuments = { reattachAll: () => events.push("notebooks") };
+
+    const pending = manager.reattachAll();
+    expect(manager.reattachAll()).toBe(pending);
+    await flushPromises();
+    expect(events).toEqual([first]);
+    editors.and.returnValue([first, later]);
+    expect(manager.reattachAll()).toBe(pending);
+    gate.resolve();
+    await pending;
+
+    expect(events).toEqual([first, "notebooks", first, later, "notebooks"]);
+  });
+
+  for (const reason of ["failure", "retirement"]) {
+    it(`drains started attachments without claiming more work after ${reason}`, async () => {
+      const manager = Object.create(LanguageServerManager.prototype);
+      const editors = Array.from({ length: 10 }, (_, index) => file(`document-${index}.js`));
+      const gates = new Map(editors.map((editor) => [editor, deferred()]));
+      spyOn(lumine.workspace, "getTextEditors").and.returnValue(editors);
+      manager.attachEditor = jasmine
+        .createSpy("attach editor")
+        .and.callFake((editor) => gates.get(editor).promise);
+      manager.notebookDocuments = { reattachAll: jasmine.createSpy("attach notebooks") };
+      const failure = new Error("attachment failed");
+      const settled = jasmine.createSpy("sweep settled");
+
+      const pending = manager.reattachAll().then(settled, settled);
+      await flushPromises();
+      if (reason === "failure") gates.get(editors[0]).reject(failure);
+      else manager.tearingDown = true;
+      await flushPromises();
+      expect(settled).not.toHaveBeenCalled();
+      for (const gate of gates.values()) gate.resolve();
+      await pending;
+
+      expect(manager.attachEditor.calls.count()).toBe(8);
+      expect(manager.notebookDocuments.reattachAll).not.toHaveBeenCalled();
+      expect(settled).toHaveBeenCalledOnceWith(reason === "failure" ? failure : undefined);
+    });
+  }
+});
+
 describe("LanguageServerManager watcher recovery", () => {
   it("restarts only affected sessions once per recovery generation", () => {
     const firstRoot = path.resolve("watch-recovery-first");

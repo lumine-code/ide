@@ -2,6 +2,7 @@ const SessionDocuments = require("../lib/session-documents");
 const C = require("../lib/converters");
 const { Range } = require("lumine");
 const ServerSession = require("../lib/server-session");
+const LanguageServerManager = require("../lib/language-server-manager");
 
 const deferred = () => {
   let resolve;
@@ -128,6 +129,37 @@ describe("session document ownership", () => {
     editor.insertText("changed");
     for (let index = 0; index < 20; index++) await Promise.resolve();
     expect(messages("textDocument/didChange").length).toBe(1);
+  });
+
+  it("sends one didOpen when ordinary reattachment includes both views of a file", async () => {
+    const split = lumine.workspace.buildTextEditor({ buffer: editor.getBuffer() });
+    editors.push(split);
+    spyOn(editor, "getPath").and.returnValue(__filename);
+    spyOn(split, "getPath").and.returnValue(__filename);
+    spyOn(lumine.workspace, "getTextEditors").and.returnValue([editor, split]);
+    const manager = Object.create(LanguageServerManager.prototype);
+    manager.attachEditor = (item) => documents.openEditor(item);
+    const writing = deferred();
+    const written = deferred();
+    session.connection.notify.and.callFake((method) => {
+      if (method !== "textDocument/didOpen") return;
+      writing.resolve();
+      return written.promise;
+    });
+
+    const attaching = manager.reattachAll();
+    await writing.promise;
+    const document = documents.items.get(C.uriKey(uri));
+    try {
+      expect(document.editors.has(editor)).toBeTrue();
+      expect(document.editors.has(split)).toBeFalse();
+    } finally {
+      written.resolve();
+      await attaching;
+    }
+    expect(documents.items.get(C.uriKey(uri))).toBe(document);
+    expect([...document.editors.keys()]).toEqual([editor, split]);
+    expect(messages("textDocument/didOpen").length).toBe(1);
   });
 
   it("retains a valid URI alias when a new owner's projected text exceeds its budget", async () => {
