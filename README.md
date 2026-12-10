@@ -115,6 +115,7 @@ Tweak the server list, its details step, and the status-bar item from your style
 - `inlay-hints.provider`: provided to the inlay hints UI to serve the labels a server computes for the visible rows.
 - `semantic-tokens.provider`: provided to the semantic tokens UI to serve the server's classification of the identifiers.
 - `hyperclick.provider`: provided to hyperclick to follow language-server document links, resolving lazy targets only when clicked.
+- `autocomplete.suggestion-list`: consumed to reopen suggestions in the editor where a language-server completion was inserted.
 - `code-format.executor`: consumed to run `ide:format` through the same guarded editor formatting path as the hub's commands and save hook. Install and enable `code-format` to use this command.
 - `file-operations.executor`: consumed to preflight and execute the create, rename and delete steps in a server `WorkspaceEdit`.
 - `linter.registry`: consumed to push server diagnostics into the linter UI, one delegate per server.

@@ -243,6 +243,58 @@ describe("ide package", () => {
     expect(typeof provider.getSuggestions).toBe("function");
   });
 
+  it("routes an embedded editor's request to the latest live suggestion-list registration", async () => {
+    if (lumine.packages.isPackageActive("autocomplete"))
+      await lumine.packages.deactivatePackage("autocomplete");
+    const main = lumine.packages.getActivePackage("ide").mainModule;
+    const provider = main.provideAutocomplete();
+    const activeEditor = await lumine.workspace.open();
+    const embeddedEditor = lumine.workspace.buildTextEditor();
+    const earlierActivate = jasmine.createSpy("earlierActivate");
+    const latestActivate = jasmine.createSpy("latestActivate");
+    const earlierService = { activate: earlierActivate, cancel() {} };
+    const latestService = { activate: latestActivate, cancel() {} };
+    const completionProvider = main.completionProvider;
+    const hub = lumine.packages.serviceHub;
+    const stale = hub.provide("autocomplete.suggestion-list", "1.0.0", earlierService);
+    const earlier = hub.provide("autocomplete.suggestion-list", "1.0.0", earlierService);
+    const latest = hub.provide("autocomplete.suggestion-list", "1.0.0", latestService);
+    const executeOnServer = jasmine.createSpy("executeOnServer");
+    const request = {
+      editor: embeddedEditor,
+      suggestion: {
+        _lspItem: { command: { command: "editor.action.triggerSuggest" } },
+        _lspSession: { request: executeOnServer },
+      },
+    };
+    try {
+      expect(main.completionProvider).toBe(completionProvider);
+      expect(lumine.workspace.getActiveTextEditor()).toBe(activeEditor);
+      stale.dispose();
+      provider.onDidInsertSuggestion(request);
+      expect(earlierActivate).not.toHaveBeenCalled();
+      expect(latestActivate).toHaveBeenCalledOnceWith(embeddedEditor);
+
+      latest.dispose();
+      provider.onDidInsertSuggestion(request);
+      expect(earlierActivate).toHaveBeenCalledOnceWith(embeddedEditor);
+      expect(latestActivate).toHaveBeenCalledOnceWith(embeddedEditor);
+
+      earlier.dispose();
+      expect(hub.hasProvider("autocomplete.suggestion-list", "^1.0.0")).toBeFalse();
+      provider.onDidInsertSuggestion(request);
+      expect(earlierActivate).toHaveBeenCalledOnceWith(embeddedEditor);
+      expect(latestActivate).toHaveBeenCalledOnceWith(embeddedEditor);
+      expect(executeOnServer).not.toHaveBeenCalled();
+    } finally {
+      stale.dispose();
+      earlier.dispose();
+      latest.dispose();
+      embeddedEditor.destroy();
+      activeEditor.destroy();
+    }
+  });
+
   it("publishes a stable autocomplete facade", () => {
     const main = lumine.packages.getActivePackage("ide").mainModule;
     const first = main.provideAutocomplete();

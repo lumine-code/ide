@@ -497,11 +497,11 @@ describe("CompletionProvider trigger characters", () => {
 });
 
 describe("CompletionProvider resolve and commands", () => {
-  const resolvingProvider = (respond) => {
+  const resolvingProvider = (respond, options) => {
     const session = sessionWith(respond, {
       completionProvider: { resolveProvider: true },
     });
-    return { session, provider: new CompletionProvider(managerWith(session)) };
+    return { session, provider: new CompletionProvider(managerWith(session), options) };
   };
 
   const selectFirst = async (provider, session) => {
@@ -769,17 +769,23 @@ describe("CompletionProvider resolve and commands", () => {
     expect((await fresh).description).toBe("docs");
   });
 
-  it("answers a client-side command in the editor instead of the server", async () => {
-    const { session, provider } = resolvingProvider(() => ({
-      items: [{ label: "console", command: { command: "editor.action.triggerSuggest" } }],
-    }));
+  it("routes a request to reopen suggestions to the editor that inserted the completion", async () => {
+    const activateSuggestionList = jasmine
+      .createSpy("activateSuggestionList")
+      .and.returnValue(Promise.resolve());
+    const { session, provider } = resolvingProvider(
+      () => ({
+        items: [{ label: "console", command: { command: "editor.action.triggerSuggest" } }],
+      }),
+      { activateSuggestionList },
+    );
     const suggestion = await selectFirst(provider, session);
     const editor = { getPath: () => filePath };
     spyOn(lumine.commands, "dispatch");
-    spyOn(lumine.views, "getView").and.returnValue("view");
 
-    provider.onDidInsertSuggestion({ editor, suggestion });
-    expect(lumine.commands.dispatch).toHaveBeenCalledWith("view", "autocomplete:activate");
+    expect(provider.onDidInsertSuggestion({ editor, suggestion })).toBeUndefined();
+    expect(activateSuggestionList).toHaveBeenCalledWith(editor);
+    expect(lumine.commands.dispatch).not.toHaveBeenCalled();
     expect(session.requests.length).toBe(0);
   });
 

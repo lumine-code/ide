@@ -212,6 +212,11 @@
     }
   },
   "consumedServices": {
+    "autocomplete.suggestion-list": {
+      "versions": {
+        "^1.0.0": "consumeAutocompleteSuggestionList"
+      }
+    },
     "linter.hub": {
       "versions": {
         "^1.0.0": "consumeLinterHub"
