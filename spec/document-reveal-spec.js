@@ -50,7 +50,13 @@ describe("language-server document reveals", () => {
     };
 
     beforeEach(() => {
-      state = { current: true, sourceDestroyed: false, targetDestroyed: false, hasFocus: true };
+      state = {
+        current: true,
+        activationCurrent: true,
+        sourceDestroyed: false,
+        targetDestroyed: false,
+        hasFocus: true,
+      };
       window = { isDestroyed: () => false };
       documentItem = {};
       const container = {
@@ -70,7 +76,18 @@ describe("language-server document reveals", () => {
       state.activePane = documentPane;
       state.activeItem = documentItem;
       state.focusedWindow = window;
-      navigation = { documentPane, documentItem, window, isCurrent: () => state.current };
+      navigation = {
+        documentPane,
+        documentItem,
+        window,
+        isCurrent: () => state.current,
+        activation: {
+          isCurrent: () =>
+            state.activationCurrent &&
+            state.activePane === documentPane &&
+            state.activeItem === documentItem,
+        },
+      };
       manager.workspaceDocuments = { resolveUri: () => ({ kind: "file", path: __filename }) };
       spyOn(lumine.workspace, "getFocusedWindow").and.callFake(() => state.focusedWindow);
       spyOn(lumine.workspace, "paneForItem").and.callFake((item) =>
@@ -86,6 +103,7 @@ describe("language-server document reveals", () => {
         pane: documentPane,
         activateItem: false,
         activatePane: false,
+        preservePending: true,
       });
       expect(resultPane.activateItem).not.toHaveBeenCalled();
       opened.resolve(editor);
@@ -100,6 +118,7 @@ describe("language-server document reveals", () => {
       ["item", (state) => (state.activeItem = {})],
       ["window", (state) => (state.focusedWindow = {})],
       ["focus within the same window", (state) => (state.hasFocus = false)],
+      ["activation ownership", (state) => (state.activationCurrent = false)],
     ]) {
       it(`leaves the loaded file in the background after a change of ${label}`, async () => {
         const opening = manager.showDocument(params, navigation);
@@ -133,5 +152,66 @@ describe("language-server document reveals", () => {
       expect(await manager.showDocument(params, navigation)).toEqual({ success: false });
       expect(open).not.toHaveBeenCalled();
     });
+  });
+
+  it("keeps a newer preview active and pending when an older linked file opens in the background", async () => {
+    const workspace = lumine.workspace;
+    const pane = workspace.getCenter().getActivePane();
+    const source = workspace.buildTextEditor();
+    const preview = workspace.buildTextEditor();
+    const entered = Promise.withResolvers();
+    const completeTarget = Promise.withResolvers();
+    const targetPath = __filename;
+    const allowPending = lumine.config.get("core.allowPendingPaneItems");
+    let activation, opening, opener;
+    try {
+      lumine.config.set("core.allowPendingPaneItems", true);
+      await workspace.open(source, { pane });
+      activation = workspace.capturePaneActivation(pane);
+      opener = workspace.addPathOpener({
+        id: "ide-delayed-document-link-spec",
+        label: "Delayed document link fixture",
+        canOpen: (uri) => uri === targetPath,
+        open: () => {
+          entered.resolve();
+          return completeTarget.promise;
+        },
+      });
+      manager.workspaceDocuments = { resolveUri: () => ({ kind: "file", path: targetPath }) };
+      opening = manager.showDocument(
+        { uri: "file:linked", takeFocus: true },
+        {
+          documentPane: pane,
+          documentItem: source,
+          window: pane.getContainer().getWindow(),
+          activation,
+          isCurrent: () => !source.isDestroyed(),
+        },
+      );
+      await Promise.race([
+        entered.promise,
+        opening.then(() => {
+          throw new Error("Document link completed without entering its delayed opener");
+        }),
+      ]);
+      await workspace.open(preview, { pane, pending: true });
+      expect(pane.getActiveItem()).toBe(preview);
+      expect(pane.getPendingItem()).toBe(preview);
+
+      completeTarget.resolve(editor);
+      expect(await opening).toEqual({ success: true });
+      expect(workspace.paneForItem(editor)).toBe(pane);
+      expect(pane.getActiveItem()).toBe(preview);
+      expect(pane.getPendingItem()).toBe(preview);
+      expect(preview.isDestroyed()).toBeFalse();
+    } finally {
+      completeTarget.resolve(editor);
+      await opening;
+      activation?.dispose();
+      opener?.dispose();
+      preview.destroy();
+      source.destroy();
+      lumine.config.set("core.allowPendingPaneItems", allowPending);
+    }
   });
 });

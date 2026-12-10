@@ -56,9 +56,12 @@ describe("DocumentFeatures", () => {
   it("provides cached document links and resolves a lazy target only on click", async () => {
     const source = { range: lspRange(0, 0, 4), data: 7 };
     const resolution = Promise.withResolvers();
+    const revealed = Promise.withResolvers();
     const documentPane = {};
     const documentItem = {};
     const window = {};
+    const activation = { isCurrent: () => true, dispose: jasmine.createSpy("dispose activation") };
+    const capture = spyOn(lumine.workspace, "capturePaneActivation").and.returnValue(activation);
     const context = spyOn(lumine.workspace, "resolveCommandContext").and.returnValue({
       documentPane,
       documentItem,
@@ -67,12 +70,16 @@ describe("DocumentFeatures", () => {
     const session = makeSession(
       (method) => {
         if (method === "textDocument/documentLink") return [source];
-        if (method === "documentLink/resolve") return resolution.promise;
+        if (method === "documentLink/resolve") {
+          expect(capture).toHaveBeenCalledOnceWith(documentPane);
+          return resolution.promise;
+        }
         return null;
       },
       { "textDocument/documentLink": { resolveProvider: true } },
     );
     const manager = makeManager(session);
+    manager.showDocument.and.returnValue(revealed.promise);
     features = new DocumentFeatures(manager);
 
     const suggestion = await features.hyperclickProvider.getSuggestionForWord(editor, "link", {
@@ -92,20 +99,27 @@ describe("DocumentFeatures", () => {
 
     const opening = suggestion.callback();
     expect(context).toHaveBeenCalledOnceWith(editor.getElement());
+    expect(capture).toHaveBeenCalledOnceWith(documentPane);
+    expect(activation.dispose).not.toHaveBeenCalled();
     context.and.returnValue({ documentPane: {}, documentItem: {}, window: {} });
     resolution.resolve({ ...source, target: "file:///C:/project/target.js" });
+    await flushMicrotasks();
+    expect(manager.showDocument).toHaveBeenCalledTimes(1);
+    expect(activation.dispose).not.toHaveBeenCalled();
+    revealed.resolve({ success: true });
     expect(await opening).toBe(true);
     expect(session.requests.map(({ method }) => method)).toEqual([
       "textDocument/documentLink",
       "documentLink/resolve",
     ]);
     expect(context).toHaveBeenCalledTimes(1);
-    expect(manager.showDocument).toHaveBeenCalledTimes(1);
+    expect(activation.dispose).toHaveBeenCalledTimes(1);
     const [params, navigation] = manager.showDocument.calls.argsFor(0);
     expect(params).toEqual({ uri: "file:///C:/project/target.js", takeFocus: true });
     expect(navigation.documentPane).toBe(documentPane);
     expect(navigation.documentItem).toBe(documentItem);
     expect(navigation.window).toBe(window);
+    expect(navigation.activation).toBe(activation);
     expect(navigation.isCurrent()).toBeTrue();
   });
 
