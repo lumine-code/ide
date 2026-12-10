@@ -1,7 +1,11 @@
 const path = require("path");
+const { Point } = require("lumine");
 const Manager = require("../lib/language-server-manager");
 const ServerSession = require("../lib/server-session");
 const C = require("../lib/converters");
+const ContextHelpProvider = require("../lib/context-help-provider");
+const ReferencesProvider = require("../lib/references-provider");
+const requestForDocument = require("../lib/document-request");
 const { publishSession } = require("./helpers/session-fixtures");
 
 const deferred = () => {
@@ -79,6 +83,68 @@ describe("Pending editor document readiness", () => {
     controller.abort();
     expect(await first).toBeNull();
     slow.resolve();
+  });
+
+  it("releases cancelled provider waits while preserving a live request on the same session", async () => {
+    const help = new ContextHelpProvider(manager);
+    const references = new ReferencesProvider(manager);
+    const hoverController = new AbortController();
+    const documentController = new AbortController();
+    const liveController = new AbortController();
+    const abortReason = new Error("cancelled document request");
+    const point = new Point(0, 0);
+    const answer = { contents: { kind: "plaintext", value: "ready help" } };
+    const retired = new Map();
+    const availability = "did-change-document-availability";
+    session.capabilities.hoverProvider = true;
+    spyOn(session, "request").and.resolveTo(answer);
+
+    const hover = help
+      .getHelp(editor, point, { signal: hoverController.signal })
+      .then((result) => retired.set("hover", result));
+    const reference = references
+      .findReferences(editor, point)
+      .then((result) => retired.set("references", result));
+    const document = requestForDocument(
+      manager,
+      editor,
+      {
+        adapterId: adapter.id,
+        method: "workspace/executeCommand",
+        signal: documentController.signal,
+      },
+      () => true,
+    ).then(
+      (result) => retired.set("document", result),
+      (error) => retired.set("document", error),
+    );
+    const live = help.getHelp(editor, point, { signal: liveController.signal });
+    expect(manager.emitter.listenerCountForEventName(availability)).toBe(5);
+
+    hoverController.abort();
+    references.dispose();
+    documentController.abort(abortReason);
+    await flushMicrotasks();
+
+    expect(retired.get("hover")).toBeNull();
+    expect(retired.get("references")).toBeNull();
+    expect(retired.get("document")).toBe(abortReason);
+    expect(manager.emitter.listenerCountForEventName(availability)).toBe(1);
+    expect(session.openEditor).not.toHaveBeenCalled();
+
+    finishStartup();
+    const [result] = await Promise.all([live, hover, reference, document]);
+
+    expect(result.contents.value).toBe("ready help");
+    expect(session.openEditor).toHaveBeenCalledOnceWith(editor);
+    expect(session.connection.notify.calls.count()).toBe(1);
+    expect(session.connection.notify.calls.argsFor(0)[0]).toBe("textDocument/didOpen");
+    expect(session.request).toHaveBeenCalledOnceWith(
+      "textDocument/hover",
+      { textDocument: { uri: manager.uriForEditor(editor) }, position: { line: 0, character: 0 } },
+      { signal: liveController.signal },
+    );
+    expect(manager.emitter.listenerCountForEventName(availability)).toBe(0);
   });
 
   it("abandons a closed preview during startup and opens a later preview at the same URI", async () => {

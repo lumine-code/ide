@@ -53,8 +53,11 @@ describe("synchronized document requests", () => {
     expect(session.request).not.toHaveBeenCalled();
     synchronized();
     const response = await pending;
-    expect(manager.activeSessionsForEditor).toHaveBeenCalledWith(editor, { adapterId: "selected" });
     const signal = session.request.calls.mostRecent().args[2].signal;
+    expect(manager.activeSessionsForEditor).toHaveBeenCalledWith(editor, {
+      adapterId: "selected",
+      signal,
+    });
     expect(signal.aborted).toBeFalse();
     expect(typeof signal.addEventListener).toBe("function");
     expect(session.request).toHaveBeenCalledWith(
