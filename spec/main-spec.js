@@ -295,6 +295,56 @@ describe("ide package", () => {
     }
   });
 
+  it("routes an embedded editor's completion to the latest live Hover registration", async () => {
+    if (lumine.packages.isPackageActive("hover")) await lumine.packages.deactivatePackage("hover");
+    const main = lumine.packages.getActivePackage("ide").mainModule;
+    const provider = main.provideAutocomplete();
+    const activeEditor = await lumine.workspace.open();
+    const embeddedEditor = lumine.workspace.buildTextEditor();
+    const earlierToggle = jasmine.createSpy("earlierToggle");
+    const latestToggle = jasmine.createSpy("latestToggle").and.returnValue(Promise.resolve());
+    const earlierService = { toggleSignatureHelp: earlierToggle };
+    const hub = lumine.packages.serviceHub;
+    const stale = hub.provide("hover", "1.0.0", earlierService);
+    const earlier = hub.provide("hover", "1.0.0", earlierService);
+    const latest = hub.provide("hover", "1.0.0", { toggleSignatureHelp: latestToggle });
+    const executeOnServer = jasmine.createSpy("executeOnServer");
+    const request = {
+      editor: embeddedEditor,
+      suggestion: {
+        _lspItem: { command: { command: "editor.action.triggerParameterHints" } },
+        _lspSession: { request: executeOnServer },
+      },
+    };
+    spyOn(lumine.commands, "dispatch");
+    try {
+      expect(lumine.workspace.getActiveTextEditor()).toBe(activeEditor);
+      stale.dispose();
+      expect(provider.onDidInsertSuggestion(request)).toBeUndefined();
+      expect(earlierToggle).not.toHaveBeenCalled();
+      expect(latestToggle).toHaveBeenCalledOnceWith(embeddedEditor);
+
+      latest.dispose();
+      provider.onDidInsertSuggestion(request);
+      expect(earlierToggle).toHaveBeenCalledOnceWith(embeddedEditor);
+      expect(latestToggle).toHaveBeenCalledOnceWith(embeddedEditor);
+
+      earlier.dispose();
+      expect(hub.hasProvider("hover", "^1.0.0")).toBeFalse();
+      provider.onDidInsertSuggestion(request);
+      expect(earlierToggle).toHaveBeenCalledOnceWith(embeddedEditor);
+      expect(latestToggle).toHaveBeenCalledOnceWith(embeddedEditor);
+      expect(lumine.commands.dispatch).not.toHaveBeenCalled();
+      expect(executeOnServer).not.toHaveBeenCalled();
+    } finally {
+      stale.dispose();
+      earlier.dispose();
+      latest.dispose();
+      embeddedEditor.destroy();
+      activeEditor.destroy();
+    }
+  });
+
   it("publishes a stable autocomplete facade", () => {
     const main = lumine.packages.getActivePackage("ide").mainModule;
     const first = main.provideAutocomplete();

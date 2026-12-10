@@ -217,6 +217,11 @@
         "^1.0.0": "consumeAutocompleteSuggestionList"
       }
     },
+    "hover": {
+      "versions": {
+        "^1.0.0": "consumeHover"
+      }
+    },
     "linter.hub": {
       "versions": {
         "^1.0.0": "consumeLinterHub"
