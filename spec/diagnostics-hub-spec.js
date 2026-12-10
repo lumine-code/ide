@@ -59,6 +59,22 @@ describe("ide diagnostics presentation", () => {
     expect(second.showProjectView).toHaveBeenCalledTimes(1);
   });
 
+  it("restores the previous live hub when the newest hub disconnects", () => {
+    const first = provider();
+    connect(first);
+    const current = provider();
+    current.canShowProjectView.and.returnValue(false);
+    const newest = connect(current);
+    expect(lumine.commands.canDispatch(target(), "ide:show-problems")).toBeFalse();
+    expect(main.showProblems()).toBeFalse();
+    expect(first.showProjectView).not.toHaveBeenCalled();
+
+    newest.dispose();
+    expect(lumine.commands.canDispatch(target(), "ide:show-problems")).toBeTrue();
+    expect(main.showProblems()).toBeTrue();
+    expect(first.showProjectView).toHaveBeenCalledTimes(1);
+  });
+
   it("releases retained hub calls on deactivation without detaching a later activation", async () => {
     const oldHub = provider();
     const oldEdge = connect(oldHub);

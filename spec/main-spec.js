@@ -424,13 +424,14 @@ describe("ide package", () => {
       const editor = await lumine.workspace.open();
       editors.push(editor);
       const warning = spyOn(lumine.notifications, "addWarning");
-      main.codeFormatRegistration?.dispose();
+      const activeExecutor = spyOnProperty(main, "codeFormatExecutor", "get").and.returnValue(null);
 
       await main.format();
       expect(warning).toHaveBeenCalledWith(
         "Language-server formatting requires active code-format.",
       );
 
+      activeExecutor.and.callThrough();
       main.consumeCodeFormatExecutor({ formatEditor: async () => false });
       await main.format();
       expect(warning).toHaveBeenCalledWith("No language-server formatter available for this file.");
@@ -455,6 +456,7 @@ describe("ide package", () => {
           throw new Error("server failed");
         },
       };
+      const original = main.codeFormatExecutor;
       const first = main.consumeCodeFormatExecutor(executor);
       const second = main.consumeCodeFormatExecutor(executor);
       first.dispose();
@@ -468,7 +470,43 @@ describe("ide package", () => {
         dismissable: true,
       });
       second.dispose();
-      expect(main.codeFormatExecutor).toBeNull();
+      expect(main.codeFormatExecutor).toBe(original);
+    });
+
+    it("keeps an in-flight format while later commands use the restored executor", async () => {
+      const editor = await lumine.workspace.open();
+      editors.push(editor);
+      const { constructor: ServiceHub } = lumine.packages.serviceHub;
+      const hub = new ServiceHub();
+      hub.consume("code-format.executor", "^1.0.0", main.consumeCodeFormatExecutor.bind(main));
+      const pending = Promise.withResolvers();
+      const earlier = { formatEditor: jasmine.createSpy("earlier format").and.resolveTo(true) };
+      const latest = {
+        formatEditor: jasmine.createSpy("latest format").and.returnValue(pending.promise),
+      };
+      const dispatch = () => lumine.commands.dispatch(editor.getElement(), "ide:format");
+      try {
+        hub.provide("code-format.executor", "1.0.0", earlier);
+        const latestEdge = hub.provide("code-format.executor", "1.0.0", latest);
+        const warning = spyOn(lumine.notifications, "addWarning");
+        const started = dispatch();
+        expect(latest.formatEditor).toHaveBeenCalledTimes(1);
+        expect(earlier.formatEditor).not.toHaveBeenCalled();
+
+        latestEdge.dispose();
+        await dispatch();
+        expect(earlier.formatEditor).toHaveBeenCalledTimes(1);
+
+        pending.resolve(false);
+        await started;
+        expect(latest.formatEditor).toHaveBeenCalledTimes(1);
+        expect(warning).toHaveBeenCalledOnceWith(
+          "No language-server formatter available for this file.",
+        );
+      } finally {
+        pending.resolve(null);
+        hub.clear();
+      }
     });
   });
 
@@ -642,6 +680,7 @@ describe("ide package", () => {
   it("takes only the transient half of busy-signal", () => {
     const main = lumine.packages.getActivePackage("ide").mainModule;
     const signal = makeBusySignal();
+    const original = main.busySignal;
     const registration = main.consumeBusySignal({
       create: () => signal.create(),
       // The running servers have a status item of their own now; asking for a
@@ -656,7 +695,7 @@ describe("ide package", () => {
     // Dropping the service unhooks the manager rather than leaving a stale
     // provider it would keep reporting into.
     registration.dispose();
-    expect(main.manager.activity.busySignal).toBe(null);
+    expect(main.manager.activity.busySignal).toBe(original);
     expect(signal.providers.size).toBe(0);
     task.dispose();
   });
@@ -701,16 +740,18 @@ describe("ide package", () => {
     const work = main.runManaged("test-install", "Installing", report)(() => pending);
     expect(oldSignal.entries()[0].title).toBe("Installing Test Server");
     const nextRegistration = main.consumeBusySignal(nextSignal);
-    oldRegistration.dispose();
     installationChanged({ adapterId: "other", status: "downloading" });
     installationChanged({ adapterId: "test-install", status: "unpacking" });
     expect(nextSignal.entries()[0].title).toBe("Unpacking Test Server");
+    nextRegistration.dispose();
+    expect(nextSignal.providers.size).toBe(0);
+    expect(oldSignal.entries()[0].title).toBe("Unpacking Test Server");
     finish({ version: "1.0.0" });
     await work;
     expect(report).toHaveBeenCalledWith("Test Server", { version: "1.0.0" });
     expect(following.dispose).toHaveBeenCalledTimes(1);
-    expect(nextSignal.providers.size).toBe(0);
-    nextRegistration.dispose();
+    expect(oldSignal.providers.size).toBe(0);
+    oldRegistration.dispose();
   });
 
   it("adds its status-bar item to the code-intelligence band", () => {
