@@ -192,6 +192,52 @@ describe("shared language server resolution", () => {
       await resolver.select({ candidates: [path.join(directory, "missing"), directory] }),
     ).toBeNull();
   });
+  it("accepts a discovered SDK candidate without probing PATH", async () => {
+    const preferred = file(path.join("sdk", "server.exe"));
+    const pathEntry = file(path.join("path", "server.exe"));
+    const probe = jasmine.createSpy("probe PATH").and.callFake(fs.statSync);
+    const api = createServerResolver({ fileSystem: { ...fs, statSync: probe } });
+    const env = { PATH: path.dirname(pathEntry) };
+
+    expect(await api.select({ candidates: [preferred], names: ["server.exe"], env })).toEqual({
+      path: preferred,
+      kind: "executable",
+      source: "discovered",
+    });
+    expect(probe).not.toHaveBeenCalled();
+    await expectAsync(
+      api.select({ candidates: [preferred], names: ["bin/server.exe"], env }),
+    ).toBeRejectedWithError(/PATH command must be a nonempty basename/);
+  });
+  it("only probes as much PATH as needed after each rejected candidate", async () => {
+    const preferred = file(path.join("sdk", "server.exe"));
+    const first = file(path.join("first", "server.exe"));
+    const second = file(path.join("second", "server.exe"));
+    const later = file(path.join("later", "server.exe"));
+    const probe = jasmine.createSpy("probe PATH").and.callFake(fs.statSync);
+    const api = createServerResolver({ fileSystem: { ...fs, statSync: probe } });
+    const validate = jasmine.createSpy("validate candidate").and.callFake((filename) => {
+      if (filename === preferred || filename === first) throw new Error("unsupported runtime");
+    });
+    const env = {
+      PATH: [first, second, later].map((filename) => path.dirname(filename)).join(path.delimiter),
+    };
+
+    expect(
+      await api.select({
+        candidates: [preferred, preferred],
+        names: ["server.exe", "other.exe"],
+        env,
+        validate,
+      }),
+    ).toEqual({ path: second, kind: "executable", source: "discovered" });
+    expect(validate.calls.allArgs().map(([filename]) => filename)).toEqual([
+      preferred,
+      first,
+      second,
+    ]);
+    expect(probe.calls.allArgs()).toEqual([[first], [second]]);
+  });
   it("preserves PATH order and validates executable files", () => {
     const first = file(path.join("first", "language-server"));
     const second = file(path.join("second", "language-server"));
