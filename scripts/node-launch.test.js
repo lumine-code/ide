@@ -156,9 +156,8 @@ test("ServerSession forwards IPC runtime arguments through fork options, never s
     rootPath: path.dirname(entry),
     adapter: { id: "synthetic" },
     clientProgressTokens: new Map(),
-    manager: { beginActivity() {}, prepareSessionServices() {} },
+    manager: { beginActivity() {} },
     continueStart: () => continuing,
-    awaitDuringStart: (operation) => Promise.resolve().then(operation),
     logger: () => ({}),
     watchProcess: () => {
       continuing = false;

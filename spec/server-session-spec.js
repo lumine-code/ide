@@ -3682,6 +3682,17 @@ describe("ServerSession against a fake server", () => {
     sessions.splice(sessions.indexOf(session), 1);
   });
 
+  it("can stop in the startup turn before spawning a child process", async () => {
+    const session = createSession();
+    const spawn = spyOn(require("node:child_process"), "spawn").and.throwError("Unexpected spawn");
+
+    session.ready = session.start();
+    await Promise.all([session.ready, session.stop()]);
+
+    expect(spawn).not.toHaveBeenCalled();
+    expect(session.state).toBe("stopped");
+  });
+
   it("does not let a stopped startup become running or send delayed settings", async () => {
     let settingsStarted;
     const awaitingSettings = new Promise((resolve) => (settingsStarted = resolve));
