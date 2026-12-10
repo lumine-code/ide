@@ -55,11 +55,19 @@ describe("DocumentFeatures", () => {
 
   it("provides cached document links and resolves a lazy target only on click", async () => {
     const source = { range: lspRange(0, 0, 4), data: 7 };
+    const resolution = Promise.withResolvers();
+    const documentPane = {};
+    const documentItem = {};
+    const window = {};
+    const context = spyOn(lumine.workspace, "resolveCommandContext").and.returnValue({
+      documentPane,
+      documentItem,
+      window,
+    });
     const session = makeSession(
-      (method, params) => {
+      (method) => {
         if (method === "textDocument/documentLink") return [source];
-        if (method === "documentLink/resolve")
-          return { ...params, target: "file:///C:/project/target.js" };
+        if (method === "documentLink/resolve") return resolution.promise;
         return null;
       },
       { "textDocument/documentLink": { resolveProvider: true } },
@@ -82,15 +90,23 @@ describe("DocumentFeatures", () => {
     ]);
     expect(session.requests.map(({ method }) => method)).toEqual(["textDocument/documentLink"]);
 
-    expect(await suggestion.callback()).toBe(true);
+    const opening = suggestion.callback();
+    expect(context).toHaveBeenCalledOnceWith(editor.getElement());
+    context.and.returnValue({ documentPane: {}, documentItem: {}, window: {} });
+    resolution.resolve({ ...source, target: "file:///C:/project/target.js" });
+    expect(await opening).toBe(true);
     expect(session.requests.map(({ method }) => method)).toEqual([
       "textDocument/documentLink",
       "documentLink/resolve",
     ]);
-    expect(manager.showDocument).toHaveBeenCalledWith({
-      uri: "file:///C:/project/target.js",
-      takeFocus: true,
-    });
+    expect(context).toHaveBeenCalledTimes(1);
+    expect(manager.showDocument).toHaveBeenCalledTimes(1);
+    const [params, navigation] = manager.showDocument.calls.argsFor(0);
+    expect(params).toEqual({ uri: "file:///C:/project/target.js", takeFocus: true });
+    expect(navigation.documentPane).toBe(documentPane);
+    expect(navigation.documentItem).toBe(documentItem);
+    expect(navigation.window).toBe(window);
+    expect(navigation.isCurrent()).toBeTrue();
   });
 
   for (const event of ["text", "path", "grammar", "destroy", "features"]) {
