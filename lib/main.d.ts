@@ -293,15 +293,27 @@ export interface DocumentationCodeBlockProjection {
   /** Called with the Tree-sitter root after an error-free parse. */
   validate(root: any): boolean;
 }
-export interface StdioServer {
-  /** Configuration key for an optional executable or JavaScript entry; changing it restarts the server. */
+export type StdioServer = {
+  /** Configuration key for a server path override; changing it restarts the server. */
   configuredPathKey: string;
-  /** Resolve the fallback from the adapter package, after configured and managed paths are absent. */
-  bundledModule(): string | Promise<string>;
   args?: string[];
-  /** Permit a configured .cmd or .bat launcher on Windows. Defaults to false. */
-  allowShellWrapper?: boolean;
-}
+  /** Report a missing server synchronously after all applicable sources are absent. */
+  onMissingServer?(): void;
+} & (
+  | {
+      /** Resolve a Node fallback from the adapter package after configured and managed paths are absent. */
+      bundledModule(): string | Promise<string>;
+      executableNames?: never;
+      /** Permit a configured .cmd or .bat launcher on Windows. Defaults to false. */
+      allowShellWrapper?: boolean;
+    }
+  | {
+      /** Native executable names to look for on PATH after configured and managed paths are absent. */
+      executableNames: string[];
+      bundledModule?: never;
+      allowShellWrapper?: never;
+    }
+);
 export type LanguageServerAdapter = {
   id: string;
   displayName: string;

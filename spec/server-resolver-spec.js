@@ -253,6 +253,114 @@ describe("shared language server resolution", () => {
       resolver.findExecutables("language-server", { env: { PATH: "bin" }, cwd: directory }),
     ).toEqual([command]);
   });
+
+  describe("declarative native stdio selection", () => {
+    const configuredPathKey = "fixture.nativeServerPath";
+    const args = ["server", "--literal=two words"];
+    let adapter, context, pathProbe;
+    beforeEach(() => {
+      adapter = {
+        stdioServer: {
+          configuredPathKey,
+          executableNames: ["absent", "fixture-language-server"],
+          args,
+          onMissingServer: jasmine.createSpy("report missing server"),
+        },
+      };
+      pathProbe = jasmine.createSpy("probe PATH entry").and.callFake(fs.statSync);
+      context = {
+        rootPath: directory,
+        env: { PATH: "bin" },
+        resolver: createServerResolver({ fileSystem: { ...fs, statSync: pathProbe } }),
+        getManagedServer: jasmine.createSpy("read managed installation").and.returnValue(null),
+      };
+      spyOn(lumine.config, "get").and.callThrough().withArgs(configuredPathKey).and.returnValue("");
+    });
+
+    it("keeps a configured file native and leaves managed and PATH lookup lazy", async () => {
+      const command = file("configured.js");
+      lumine.config.get.withArgs(configuredPathKey).and.returnValue(command);
+      expect(await resolveAdapterServer(adapter, context)).toEqual({
+        command,
+        args,
+        cwd: directory,
+        transport: "stdio",
+      });
+      expect(context.getManagedServer).not.toHaveBeenCalled();
+      expect(pathProbe).not.toHaveBeenCalled();
+      expect(adapter.stdioServer.onMissingServer).not.toHaveBeenCalled();
+    });
+
+    it("uses the managed binary and version ahead of PATH", async () => {
+      const binaryPath = file("managed-server.exe");
+      context.getManagedServer.and.returnValue({
+        binaryPath,
+        modulePath: "wrong.js",
+        version: "2.0",
+      });
+      expect(await resolveAdapterServer(adapter, context)).toEqual({
+        command: binaryPath,
+        args,
+        cwd: directory,
+        transport: "stdio",
+        version: "2.0",
+      });
+      expect(context.getManagedServer).toHaveBeenCalledOnceWith();
+      expect(pathProbe).not.toHaveBeenCalled();
+    });
+
+    it("resolves the declared PATH names with the supplied environment and project cwd", async () => {
+      const command = file(path.join("bin", "fixture-language-server"));
+      expect(await resolveAdapterServer(adapter, context)).toEqual({
+        command,
+        args,
+        cwd: directory,
+        transport: "stdio",
+      });
+      expect(context.getManagedServer).toHaveBeenCalledOnceWith();
+      expect(adapter.stdioServer.onMissingServer).not.toHaveBeenCalled();
+    });
+
+    it("reports confirmed absence and propagates authoritative resolution failures", async () => {
+      const { onMissingServer } = adapter.stdioServer;
+      expect(await resolveAdapterServer(adapter, context)).toBeNull();
+      expect(onMissingServer).toHaveBeenCalledOnceWith();
+      pathProbe.calls.reset();
+      context.getManagedServer.calls.reset();
+
+      lumine.config.get
+        .withArgs(configuredPathKey)
+        .and.returnValue(path.join(directory, "missing.exe"));
+      await expectAsync(resolveAdapterServer(adapter, context)).toBeRejectedWithError(
+        /configured server path/,
+      );
+      expect(context.getManagedServer).not.toHaveBeenCalled();
+
+      lumine.config.get.withArgs(configuredPathKey).and.returnValue("");
+      context.getManagedServer.and.throwError("corrupt installation");
+      await expectAsync(resolveAdapterServer(adapter, context)).toBeRejectedWithError(
+        "corrupt installation",
+      );
+      expect(pathProbe).not.toHaveBeenCalled();
+      expect(onMissingServer).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops an absence result when its startup attempt is superseded", async () => {
+      const controller = new AbortController();
+      const cancelled = new DOMException("startup superseded", "AbortError");
+      let finish;
+      const selected = new Promise((resolve) => (finish = resolve));
+      const resolving = resolveAdapterServer(adapter, {
+        ...context,
+        signal: controller.signal,
+        resolver: { select: () => selected },
+      });
+      finish(null);
+      controller.abort(cancelled);
+      await expectAsync(resolving).toBeRejectedWith(cancelled);
+      expect(adapter.stdioServer.onMissingServer).not.toHaveBeenCalled();
+    });
+  });
   it("uses Windows PATH names, quoted directories, native suffixes and case deduplication", async () => {
     const files = new Set([
       "c:\\first\\server.exe",

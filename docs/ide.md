@@ -150,7 +150,7 @@ The three identity fields and one server resolution option are required.
 | `displayName`            | Shown to the user in status and logs.                                                                                          |
 | `grammarScopes`          | Which editors this server serves.                                                                                              |
 | `resolveServer(context)` | Returns a `ServerLaunch`, or `null` when the server is not installed — which disables the adapter quietly rather than failing. |
-| `stdioServer`            | Declares a stdio launch for an adapter that supplies a bundled Node entry.                                                     |
+| `stdioServer`            | Declares a stdio launch for a bundled Node server or a native executable.                                                      |
 
 `ServerLaunch` is `{ command, args?, cwd?, env?, transport?, host?, port?, version?, fileCancellationFolder? }` with `transport` one of `"stdio"` (default), `"ipc"`, or `"socket"`. `fileCancellationFolder` is an absolute, session-unique directory for a server that uses marker files instead of `$/cancelRequest`; `ide` creates it and removes it with the connection.
 
@@ -158,7 +158,9 @@ The three identity fields and one server resolution option are required.
 
 ### Server resolution
 
-An adapter declares either `stdioServer` or `resolveServer(context)`. Use `stdioServer` for a server with a bundled Node entry, static arguments and the project root as its working directory. The IDE tries the configured executable or JavaScript entry, then the managed Node module, then the bundled module. Each lookup runs only if the previous source is absent. Invalid selected paths and managed installation errors propagate.
+An adapter declares either `stdioServer` or `resolveServer(context)`. Use `stdioServer` for a server with static arguments and the project root as its working directory. Declare exactly one of `bundledModule` and `executableNames`. Each lookup runs only if the previous source is absent. Invalid selected paths and managed installation errors propagate.
+
+For `bundledModule`, the IDE tries the configured executable or JavaScript entry, then the managed Node module, then the bundled module.
 
 ```js
 const serverModule = "example-language-server/bin/server.js";
@@ -170,7 +172,20 @@ const stdioServer = {
 };
 ```
 
-Resolve the bundled module in the adapter's own package with `bundledModule`. A managed npm descriptor pairs its `module` path with `bundled: true` when uninstalling should restore the package's bundled copy. Changing `configuredPathKey`'s value restarts the server automatically. Use `allowShellWrapper` only if you intend to support a configured Windows `.cmd` or `.bat` launcher. The full descriptor is documented in [the service types](../lib/main.d.ts).
+Resolve the bundled module in the adapter's own package. A managed npm descriptor pairs its `module` path with `bundled: true` when uninstalling should restore the package's bundled copy. Use `allowShellWrapper` only if you intend to support a configured Windows `.cmd` or `.bat` launcher.
+
+For `executableNames`, the IDE tries the configured native executable, then the managed native binary, then the listed command names on `PATH`. Relative `PATH` entries resolve against the project root. Provide executable basenames in discovery order.
+
+```js
+const stdioServer = {
+  configuredPathKey: "ide-example.serverPath",
+  executableNames: ["example-lsp"],
+  args: ["server"],
+  onMissingServer: () => service.reportMissingServer("ide-example"),
+};
+```
+
+The optional `onMissingServer()` callback runs synchronously when the current startup attempt finds no server. Changing `configuredPathKey`'s value restarts the server automatically. The full descriptor is documented in [the service types](../lib/main.d.ts).
 
 `ServerResolutionContext` supplies `{ rootPath, projectPaths, configDirPath, managedStoragePath, getManagedServer, resolver, signal? }`. Use `context.resolver` for path selection and launch construction. `getManagedServer()` lazily reads the installed copy, returns `null` when none exists, and caches its result or corruption error for this startup attempt. Call it inside the resolver's `managed` callback so a configured server never reads an unrelated managed record. The same helpers are available through `client.getServerResolver()` outside startup, `api.resolver` in installation and version hooks, and `context.resolver` in configuration hooks. Adapter packages receive these helpers through the service contract.
 
@@ -441,7 +456,7 @@ Each logical server owns its startup, restart, settings and shutdown operations 
 
 ## Managed servers
 
-An adapter that declares `managedServer` lets the editor fetch its server, keep it current and remove it again, and appears in the Manage Servers list. Nothing else changes: the descriptor is data, and `resolveServer` stays the only thing that decides what runs.
+An adapter that declares `managedServer` appears in the Manage Servers list, where the editor can fetch its server, keep it current and remove it again. The installed server becomes a candidate for `stdioServer` or the adapter's own `resolveServer`.
 
 ```ts
 type ManagedServerDescriptor =

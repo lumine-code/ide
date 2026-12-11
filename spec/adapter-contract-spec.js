@@ -68,6 +68,40 @@ describe("language-server adapter contract", () => {
         .toThrowError(new RegExp(`stdioServer\\.${key}`));
   });
 
+  it("validates native executable names and an optional missing-server callback", () => {
+    const { resolveServer: _resolveServer, ...identity } = adapter();
+    const onMissingServer = jasmine.createSpy("report missing server");
+    const stdioServer = {
+      configuredPathKey: "example.serverPath",
+      executableNames: ["example-lsp", "other.exe"],
+      onMissingServer,
+    };
+    expect(() => validateAdapter({ ...identity, stdioServer })).not.toThrow();
+    expect(onMissingServer).not.toHaveBeenCalled();
+    for (const executableNames of [
+      undefined,
+      [],
+      Array(1),
+      [""],
+      ["bin/example"],
+      ["bin\\example"],
+      ["\0"],
+    ])
+      expect(() =>
+        validateAdapter({ ...identity, stdioServer: { ...stdioServer, executableNames } }),
+      )
+        .withContext(JSON.stringify(executableNames))
+        .toThrowError(/executableNames/);
+    for (const [key, value] of [
+      ["bundledModule", () => "server.js"],
+      ["allowShellWrapper", true],
+      ["onMissingServer", null],
+    ])
+      expect(() => validateAdapter({ ...identity, stdioServer: { ...stdioServer, [key]: value } }))
+        .withContext(key)
+        .toThrowError(new RegExp(key));
+  });
+
   it("accepts either file-name case policy without changing its declaration", () => {
     for (const caseSensitiveFileNames of [undefined, true, false]) {
       const value = { ...adapter(), caseSensitiveFileNames };
