@@ -42,6 +42,8 @@ async function within(promise, description, timeout = 10000) {
 
 describe("Installation I/O ownership", () => {
   let scratch, owner, sources, managed, api, InstallApi;
+  const createApi = (options) =>
+    new InstallApi(managed, { id: "ide-fixture" }, { signal: owner.signal, ...options });
 
   beforeEach(() => {
     jasmine.useRealClock();
@@ -63,7 +65,7 @@ describe("Installation I/O ownership", () => {
       remove: (target) => fs.promises.rm(target, { force: true }),
       setInstallationStatus: jasmine.createSpy("setInstallationStatus"),
     };
-    api = new InstallApi(managed, { id: "ide-fixture" }, { signal: owner.signal });
+    api = createApi();
   });
 
   afterEach(() => {
@@ -216,86 +218,145 @@ describe("Installation I/O ownership", () => {
 
   it("does not write an npm project after cancellation during directory creation", async () => {
     const mkdir = fs.promises.mkdir;
+    const target = path.join(scratch, "npm");
     const reason = new DOMException("Installation was cancelled.", "AbortError");
     spyOn(fs.promises, "mkdir").and.callFake(async (...args) => {
       await mkdir(...args);
-      owner.abort(reason);
+      if (args[0] === target) owner.abort(reason);
     });
-    spyOn(childProcess, "spawn");
-    const target = path.join(scratch, "npm");
+    const spawnNpm = jasmine.createSpy("spawn npm");
+    api = createApi({ spawnNpm });
     await expectAsync(api.npmInstallPackage("server", "1.0.0", target)).toBeRejectedWith(reason);
     expect(fs.readdirSync(target)).toEqual([]);
-    expect(childProcess.spawn).not.toHaveBeenCalled();
+    expect(spawnNpm).not.toHaveBeenCalled();
   });
 
-  it("waits for the cancelled npm process tree to close before releasing staging", async () => {
-    const started = deferred();
-    const child = new EventEmitter();
-    const helper = new EventEmitter();
-    child.pid = 123;
-    child.kill = jasmine.createSpy("kill");
-    if (process.platform !== "win32") spyOn(process, "kill");
-    const spawn = spyOn(childProcess, "spawn").and.callFake((command, args, options) => {
-      if (command === "taskkill") return helper;
-      expect(args[1]).toBe(process.platform === "win32" ? '"server@^1 || ^2"' : "server@^1 || ^2");
-      expect(options.detached).toBe(process.platform !== "win32");
-      started.resolve();
-      return child;
-    });
-    const pending = api.npmInstallPackage("server", "^1 || ^2", scratch);
-    let settled = false;
-    pending.then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
-    );
-    await started.promise;
-    owner.abort();
-    await Promise.resolve();
-    expect(settled).toBe(false);
-    if (process.platform === "win32") {
-      expect(spawn).toHaveBeenCalledWith("taskkill", ["/PID", "123", "/T", "/F"], {
-        windowsHide: true,
-        stdio: "ignore",
-      });
-    } else {
-      expect(process.kill).toHaveBeenCalledWith(-123, "SIGKILL");
-    }
-    child.emit("close", null, "SIGKILL");
-    if (process.platform === "win32") {
+  for (const closeBeforeVerification of [true, false]) {
+    it(`waits for owned npm retirement with ${closeBeforeVerification ? "early" : "missing"} stdio close`, async () => {
+      const started = deferred();
+      const retirement = deferred();
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      const windows = process.platform === "win32";
+      const spawnNpm = (_command, args, options) => {
+        expect(args[1]).toBe(windows ? '"server@^1 || ^2"' : "server@^1 || ^2");
+        expect(options.detached).toBe(!windows);
+        started.resolve();
+        return child;
+      };
+      const terminateProcess = jasmine
+        .createSpy("terminateProcess")
+        .and.returnValue(retirement.promise);
+      api = createApi({ spawnNpm, terminateProcess });
+      const pending = api.npmInstallPackage("server", "^1 || ^2", scratch);
+      let settled = false;
+      pending.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      await started.promise;
+      owner.abort();
+      if (closeBeforeVerification) child.emit("close", null, "SIGKILL");
       await sleep(0);
       expect(settled).toBe(false);
-      helper.emit("close", 0, null);
-      expect(child.kill).not.toHaveBeenCalled();
-    }
-    await expectAsync(pending).toBeRejectedWith(owner.signal.reason);
-  });
+      expect(terminateProcess).toHaveBeenCalledOnceWith(child, {
+        scope: windows ? "tree" : "group",
+      });
 
-  it("falls back to killing npm on Windows when the tree helper fails", async () => {
-    if (process.platform !== "win32") return;
-    const started = deferred();
-    const child = new EventEmitter();
-    const helper = new EventEmitter();
-    child.pid = 123;
-    child.kill = jasmine.createSpy("kill");
-    spyOn(childProcess, "spawn").and.callFake((command) => {
-      if (command === "taskkill") return helper;
-      started.resolve();
-      return child;
+      retirement.resolve({ exited: true, verified: true, error: null });
+      await expectAsync(within(pending, "verified npm retirement")).toBeRejectedWith(
+        owner.signal.reason,
+      );
+      expect(child.stdout.destroyed).toBe(true);
+      expect(child.stderr.destroyed).toBe(true);
     });
-    const pending = api.npmInstallPackage("server", "1.0.0", scratch);
-    await started.promise;
-    owner.abort();
+  }
 
-    helper.emit("error", new Error("Could not start taskkill"));
-    helper.emit("close", 1, null);
-    expect(child.kill).toHaveBeenCalledOnceWith("SIGKILL");
-    child.emit("close", null, "SIGKILL");
-    await expectAsync(pending).toBeRejectedWith(owner.signal.reason);
-  });
+  for (const editorRestarts of [false, true]) {
+    it(`retains the real lease after unverified npm retirement until ${editorRestarts ? "the owner exits" : "a retry proves it stopped"}`, async () => {
+      const InstallationController = require("../lib/installation-controller");
+      const InstallationStore = require("../lib/installation-store");
+      const adapter = { id: "ide-fixture" };
+      const store = new InstallationStore({ storageRoot: scratch });
+      const controller = new InstallationController({
+        assertActive() {},
+        acquire: (...args) => store.acquire(...args),
+        setStatus() {},
+      });
+      const started = deferred();
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      const sweepError = new Error("Could not verify the process tree");
+      let verified = false;
+      const pending = controller.run(
+        adapter,
+        async (operation, lease) => {
+          const stage = await lease.createStage();
+          const api = createApi({
+            signal: operation.signal,
+            assertActive: operation.assertActive,
+            retainStaging: operation.retainStaging,
+            spawnNpm() {
+              started.resolve(stage);
+              return child;
+            },
+            terminateProcess: async () => ({
+              exited: true,
+              verified,
+              error: verified ? null : sweepError,
+            }),
+          });
+          // An adapter that catches the failure still cannot publish this stage.
+          await api.npmInstallPackage("server", "1.0.0", stage).catch(() => {});
+          operation.assertActive();
+        },
+        { signal: owner.signal },
+      );
+      const worker = controller.queues.get(adapter.id);
+      const retainedError = worker.catch((error) => error);
+      const visibleError = pending.catch((error) => error);
+      const stage = await started.promise;
+      owner.abort();
+      expect(await visibleError).toBe(owner.signal.reason);
+      const error = await within(retainedError, "unverified npm retirement");
+      expect(error.message).toMatch(/Staging is retained/);
+      expect(error.cause).toBe(sweepError);
+      expect(child.stdout.destroyed).toBe(true);
+      expect(child.stderr.destroyed).toBe(true);
+      expect(fs.existsSync(stage)).toBe(true);
+
+      expect(await store.acquire(adapter.id, { wait: false })).toBeNull();
+      if (editorRestarts) {
+        controller.dispose();
+        const nextEditor = new InstallationStore({
+          storageRoot: scratch,
+          isProcessAlive: () => false,
+        });
+        const recovered = await nextEditor.acquire(adapter.id, { wait: false });
+        expect(recovered).not.toBeNull();
+        expect(fs.existsSync(stage)).toBe(false);
+        await recovered?.release();
+        return;
+      }
+
+      const installAgain = jasmine.createSpy("install again").and.callFake(() => {
+        expect(fs.existsSync(stage)).toBe(false);
+      });
+      await expectAsync(controller.run(adapter, installAgain)).toBeRejectedWith(error);
+      expect(installAgain).not.toHaveBeenCalled();
+      expect(fs.existsSync(stage)).toBe(true);
+
+      verified = true;
+      await controller.run(adapter, installAgain);
+      expect(installAgain).toHaveBeenCalledTimes(1);
+    });
+  }
 
   it("keeps operation status on its captured owner callback", () => {
     const status = jasmine.createSpy("operation status");
@@ -311,18 +372,21 @@ describe("Installation I/O ownership", () => {
 
   it("reports missing npm and a bounded diagnostic tail from failed npm processes", async () => {
     let missing = true;
-    spyOn(childProcess, "spawn").and.callFake(() => {
-      const child = new EventEmitter();
-      child.stdout = new PassThrough();
-      child.stderr = new PassThrough();
-      queueMicrotask(() => {
-        if (missing) child.emit("error", Object.assign(new Error("not found"), { code: "ENOENT" }));
-        else child.stderr.write(`${"x".repeat(70000)}\nDependency tree is incompatible.`);
-        child.stdout.end();
-        child.stderr.end();
-        child.emit("close", 1, null);
-      });
-      return child;
+    api = createApi({
+      spawnNpm: () => {
+        const child = new EventEmitter();
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        queueMicrotask(() => {
+          if (missing)
+            child.emit("error", Object.assign(new Error("not found"), { code: "ENOENT" }));
+          else child.stderr.write(`${"x".repeat(70000)}\nDependency tree is incompatible.`);
+          child.stdout.end();
+          child.stderr.end();
+          child.emit("close", 1, null);
+        });
+        return child;
+      },
     });
     await expectAsync(api.npmInstallPackage("server", "1.0.0", scratch)).toBeRejectedWithError(
       /Could not find.*PATH/,
@@ -376,21 +440,21 @@ describe("Installation I/O ownership", () => {
         "setInterval(() => {}, 1000);",
       ].join("\n"),
     );
-    const spawn = childProcess.spawn;
     let child;
-    spyOn(childProcess, "spawn").and.callFake((command, args, options) => {
-      if (command === "taskkill") return spawn(command, args, options);
-      child = spawn(process.execPath, [parent, descendant, ready, late, trigger], {
-        ...options,
-        shell: false,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-      });
-      if (process.platform === "linux") {
-        const stat = fs.readFileSync(`/proc/${child.pid}/stat`, "utf8");
-        const group = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
-        expect(group).toBe(child.pid);
-      }
-      return child;
+    api = createApi({
+      spawnNpm: (_command, _args, options) => {
+        child = childProcess.spawn(process.execPath, [parent, descendant, ready, late, trigger], {
+          ...options,
+          shell: false,
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        });
+        if (process.platform === "linux") {
+          const stat = fs.readFileSync(`/proc/${child.pid}/stat`, "utf8");
+          const group = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
+          expect(group).toBe(child.pid);
+        }
+        return child;
+      },
     });
     const pending = api.npmInstallPackage("server", "1.0.0", scratch);
     const polling = new AbortController();
@@ -425,15 +489,9 @@ describe("Installation I/O ownership", () => {
       fs.writeFileSync(trigger, "cleanup");
       owner.abort();
       if (child?.pid && child.exitCode === null && child.signalCode === null) {
-        if (process.platform === "win32") {
-          child.kill();
-        } else {
-          try {
-            process.kill(-child.pid, "SIGKILL");
-          } catch (error) {
-            expect(error.code).toBe("ESRCH");
-          }
-        }
+        await require("lumine").terminateOwnedProcess(child, {
+          scope: process.platform === "win32" ? "tree" : "group",
+        });
       }
       await within(
         pending.catch(() => {}),
