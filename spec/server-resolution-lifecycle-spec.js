@@ -118,8 +118,8 @@ describe("server resolution ownership", () => {
     await flush();
     expect(firstContext.signal.aborted).toBe(true);
     expect(firstContext.getManagedServer).toThrowMatching((error) => error.name === "AbortError");
-    expect(() => firstContext.resolver.findExecutables("anything")).toThrowMatching(
-      (error) => error.name === "AbortError",
+    await expectAsync(firstContext.resolver.findExecutables("anything")).toBeRejectedWith(
+      jasmine.objectContaining({ name: "AbortError" }),
     );
     finish({ command: "old-server" });
     const [replacement] = await restart;

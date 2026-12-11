@@ -17,6 +17,8 @@ describe("shared language server resolution", () => {
     fs.chmodSync(filename, mode);
     return filename;
   };
+  const withAsyncProbes = (probes) =>
+    createServerResolver({ fileSystem: { ...fs, promises: { ...fs.promises, ...probes } } });
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "ide-resolver-"));
     resolver = createServerResolver();
@@ -196,8 +198,8 @@ describe("shared language server resolution", () => {
   it("accepts a discovered SDK candidate without probing PATH", async () => {
     const preferred = file(path.join("sdk", "server.exe"));
     const pathEntry = file(path.join("path", "server.exe"));
-    const probe = jasmine.createSpy("probe PATH").and.callFake(fs.statSync);
-    const api = createServerResolver({ fileSystem: { ...fs, statSync: probe } });
+    const stat = jasmine.createSpy("read file stats").and.callFake(fs.promises.stat);
+    const api = withAsyncProbes({ stat });
     const env = { PATH: path.dirname(pathEntry) };
 
     expect(await api.select({ candidates: [preferred], names: ["server.exe"], env })).toEqual({
@@ -205,7 +207,7 @@ describe("shared language server resolution", () => {
       kind: "executable",
       source: "discovered",
     });
-    expect(probe).not.toHaveBeenCalled();
+    expect(stat).toHaveBeenCalledOnceWith(preferred);
     await expectAsync(
       api.select({ candidates: [preferred], names: ["bin/server.exe"], env }),
     ).toBeRejectedWithError(/PATH command must be a nonempty basename/);
@@ -215,8 +217,8 @@ describe("shared language server resolution", () => {
     const first = file(path.join("first", "server.exe"));
     const second = file(path.join("second", "server.exe"));
     const later = file(path.join("later", "server.exe"));
-    const probe = jasmine.createSpy("probe PATH").and.callFake(fs.statSync);
-    const api = createServerResolver({ fileSystem: { ...fs, statSync: probe } });
+    const stat = jasmine.createSpy("read file stats").and.callFake(fs.promises.stat);
+    const api = withAsyncProbes({ stat });
     const validate = jasmine.createSpy("validate candidate").and.callFake((filename) => {
       if (filename === preferred || filename === first) throw new Error("unsupported runtime");
     });
@@ -237,27 +239,67 @@ describe("shared language server resolution", () => {
       first,
       second,
     ]);
-    expect(probe.calls.allArgs()).toEqual([[first], [second]]);
+    expect(stat.calls.allArgs()).toEqual([[preferred], [first], [first], [second], [second]]);
   });
-  it("preserves PATH order and validates executable files", () => {
+  it("preserves PATH order and validates executable files", async () => {
     const first = file(path.join("first", "language-server"));
     const second = file(path.join("second", "language-server"));
     const env = {
       PATH: [path.dirname(first), path.dirname(second), path.dirname(first)].join(path.delimiter),
     };
-    expect(resolver.findExecutables("language-server", { env })).toEqual([first, second]);
+    expect(await resolver.findExecutables("language-server", { env })).toEqual([first, second]);
   });
-  it("resolves relative PATH entries against the explicit discovery directory", () => {
+  it("resolves relative PATH entries against the explicit discovery directory", async () => {
     const command = file(path.join("bin", "language-server"));
     expect(
-      resolver.findExecutables("language-server", { env: { PATH: "bin" }, cwd: directory }),
+      await resolver.findExecutables("language-server", { env: { PATH: "bin" }, cwd: directory }),
     ).toEqual([command]);
   });
+
+  for (const [operation, heldProbe] of [
+    ["select", "stat"],
+    ["findExecutables", "access"],
+  ]) {
+    it(`aborts ${operation} during a held PATH ${heldProbe} without starting another probe`, async () => {
+      const first = file(path.join("first", "server.exe"));
+      const second = file(path.join("second", "server.exe"));
+      const entered = Promise.withResolvers();
+      const held = Promise.withResolvers();
+      const stat = jasmine.createSpy("stat PATH file").and.resolveTo({ isFile: () => true });
+      const access = jasmine.createSpy("check PATH file access").and.resolveTo();
+      const probe = heldProbe === "stat" ? stat : access;
+      probe.and.callFake(() => {
+        entered.resolve();
+        return held.promise;
+      });
+      const api = withAsyncProbes({ stat, access });
+      const controller = new AbortController();
+      const cancelled = new DOMException("PATH lookup superseded", "AbortError");
+      const options = {
+        env: {
+          PATH: [first, second].map((candidate) => path.dirname(candidate)).join(path.delimiter),
+        },
+        signal: controller.signal,
+      };
+      const pending =
+        operation === "select"
+          ? api.select({ ...options, names: ["server.exe"] })
+          : api.findExecutables("server.exe", options);
+      await entered.promise;
+      controller.abort(cancelled);
+      await expectAsync(pending).toBeRejectedWith(cancelled);
+      held.reject(new Error("late PATH failure"));
+      await flushMicrotasks();
+      expect(stat).toHaveBeenCalledOnceWith(first);
+      if (heldProbe === "stat") expect(access).not.toHaveBeenCalled();
+      else expect(access).toHaveBeenCalledOnceWith(first, fs.constants.X_OK);
+    });
+  }
 
   describe("declarative native stdio selection", () => {
     const configuredPathKey = "fixture.nativeServerPath";
     const args = ["server", "--literal=two words"];
-    let adapter, context, pathProbe;
+    let adapter, context, stat;
     beforeEach(() => {
       adapter = {
         stdioServer: {
@@ -267,11 +309,11 @@ describe("shared language server resolution", () => {
           onMissingServer: jasmine.createSpy("report missing server"),
         },
       };
-      pathProbe = jasmine.createSpy("probe PATH entry").and.callFake(fs.statSync);
+      stat = jasmine.createSpy("read file stats").and.callFake(fs.promises.stat);
       context = {
         rootPath: directory,
         env: { PATH: "bin" },
-        resolver: createServerResolver({ fileSystem: { ...fs, statSync: pathProbe } }),
+        resolver: withAsyncProbes({ stat }),
         getManagedServer: jasmine.createSpy("read managed installation").and.returnValue(null),
       };
       spyOn(lumine.config, "get").and.callThrough().withArgs(configuredPathKey).and.returnValue("");
@@ -287,7 +329,7 @@ describe("shared language server resolution", () => {
         transport: "stdio",
       });
       expect(context.getManagedServer).not.toHaveBeenCalled();
-      expect(pathProbe).not.toHaveBeenCalled();
+      expect(stat).toHaveBeenCalledOnceWith(command);
       expect(adapter.stdioServer.onMissingServer).not.toHaveBeenCalled();
     });
 
@@ -306,7 +348,7 @@ describe("shared language server resolution", () => {
         version: "2.0",
       });
       expect(context.getManagedServer).toHaveBeenCalledOnceWith();
-      expect(pathProbe).not.toHaveBeenCalled();
+      expect(stat).toHaveBeenCalledOnceWith(binaryPath);
     });
 
     it("resolves the declared PATH names with the supplied environment and project cwd", async () => {
@@ -325,12 +367,11 @@ describe("shared language server resolution", () => {
       const { onMissingServer } = adapter.stdioServer;
       expect(await resolveAdapterServer(adapter, context)).toBeNull();
       expect(onMissingServer).toHaveBeenCalledOnceWith();
-      pathProbe.calls.reset();
+      stat.calls.reset();
       context.getManagedServer.calls.reset();
 
-      lumine.config.get
-        .withArgs(configuredPathKey)
-        .and.returnValue(path.join(directory, "missing.exe"));
+      const missing = path.join(directory, "missing.exe");
+      lumine.config.get.withArgs(configuredPathKey).and.returnValue(missing);
       await expectAsync(resolveAdapterServer(adapter, context)).toBeRejectedWithError(
         /configured server path/,
       );
@@ -341,7 +382,7 @@ describe("shared language server resolution", () => {
       await expectAsync(resolveAdapterServer(adapter, context)).toBeRejectedWithError(
         "corrupt installation",
       );
-      expect(pathProbe).not.toHaveBeenCalled();
+      expect(stat).toHaveBeenCalledOnceWith(missing);
       expect(onMissingServer).toHaveBeenCalledTimes(1);
     });
 
@@ -378,8 +419,6 @@ describe("shared language server resolution", () => {
       cwd: "C:\\",
       fileSystem: {
         constants: fs.constants,
-        statSync: exists,
-        accessSync: exists,
         promises: {
           stat: async (p) => exists(p),
           access: async (p) => {
@@ -389,17 +428,17 @@ describe("shared language server resolution", () => {
       },
     });
     expect(
-      api.findExecutables("server", {
+      await api.findExecutables("server", {
         env: { PATH: "C:\\ignored", Path: '"C:\\First";C:\\Second;c:\\FIRST' },
       }),
     ).toEqual(["C:\\First\\server.exe", "C:\\Second\\server.exe"]);
-    expect(api.findExecutables("server.exe", { env: { Path: "C:\\First" } })).toEqual([
+    expect(await api.findExecutables("server.exe", { env: { Path: "C:\\First" } })).toEqual([
       "C:\\First\\server.exe",
     ]);
-    expect(api.findExecutables("shim", { env: { Path: "C:\\First" } })).toEqual([]);
-    expect(api.findExecutables("shim.cmd", { env: { Path: "C:\\First" } })).toEqual([]);
+    expect(await api.findExecutables("shim", { env: { Path: "C:\\First" } })).toEqual([]);
+    expect(await api.findExecutables("shim.cmd", { env: { Path: "C:\\First" } })).toEqual([]);
     expect(
-      api.findExecutables("shim.cmd", {
+      await api.findExecutables("shim.cmd", {
         env: { Path: "C:\\First" },
         allowShellWrapper: true,
       }),

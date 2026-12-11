@@ -74,7 +74,8 @@ export interface ServerLaunchOptions extends Omit<ServerLaunch, "command"> {
 }
 export interface ServerResolver {
   select<T = unknown>(options?: ServerSelectOptions<T>): Promise<ServerSelection<T> | null>;
-  findExecutables(name: string, options?: ServerFindOptions): string[];
+  /** Finds every executable PATH candidate in order without blocking the renderer. */
+  findExecutables(name: string, options?: ServerFindOptions): Promise<string[]>;
   /** Validates an absolute readable file/directory or executable and returns its normalized path. */
   validateFile(path: string, options?: ServerFileOptions): Promise<string>;
   /** Executable and node selections can launch directly; files and directories need an adapter launcher. */
