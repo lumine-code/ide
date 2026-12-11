@@ -107,6 +107,32 @@ describe("ServerSession against a fake server", () => {
 
   const receivedMessages = (session) => session.request("test/getReceived");
 
+  const createControlledBatch = () => {
+    const net = require("node:net");
+    const token = require("node:crypto").randomUUID();
+    const batch = path.join(tempDir, "owned-server.cmd");
+    fs.writeFileSync(batch, `@echo off\r\n"${process.execPath}" "${FIXTURE}" %*\r\n`);
+
+    const launch = (addressFile, { port = 0, ignoreExit = false } = {}) => ({
+      command: batch,
+      args: [JSON.stringify({ control: { addressFile, port, token }, ignoreExit })],
+      env: { ELECTRON_RUN_AS_NODE: "1" },
+    });
+    const close = async (addressFile) => {
+      if (!fs.existsSync(addressFile)) return;
+      const port = Number(fs.readFileSync(addressFile, "utf8"));
+      // The control token only releases this test's server. The launcher PID
+      // may no longer be valid on the failing path.
+      await new Promise((resolve) => {
+        const socket = net.connect(port, "127.0.0.1", () => socket.end(token));
+        socket.once("error", resolve);
+        socket.once("close", resolve);
+        socket.setTimeout(1000, () => socket.destroy());
+      });
+    };
+    return { launch, close };
+  };
+
   const installFileOperationsExecutor = () => {
     const executor = {
       plans: [],
@@ -3605,7 +3631,7 @@ describe("ServerSession against a fake server", () => {
 
     expect(child.kill).toHaveBeenCalledWith("SIGKILL");
     expect(session.state).toBe("stopped");
-    expect(manager.getLog("fake")).not.toContain("refused SIGKILL");
+    expect(manager.getLog("fake")).not.toContain("could not be signaled with SIGKILL");
     expect(manager.getLog("fake")).not.toContain("Could not deliver exit");
   });
 
@@ -3619,8 +3645,8 @@ describe("ServerSession against a fake server", () => {
     session.onConnectionClose();
 
     expect(session.state).toBe("failed");
-    expect(manager.getLog("fake")).not.toContain("refused SIGKILL");
-    await until(() => manager.getLog("fake").includes("refused SIGKILL"));
+    expect(manager.getLog("fake")).not.toContain("could not be signaled with SIGKILL");
+    await until(() => manager.getLog("fake").includes("could not be signaled with SIGKILL"));
     expect(session.processExited).toBe(false);
     child.kill.and.callFake(kill);
     session.kill();
@@ -3812,7 +3838,7 @@ describe("ServerSession against a fake server", () => {
     const kill = child.kill.bind(child);
     spyOn(child, "kill").and.returnValue(false);
 
-    await expectAsync(session.stop()).toBeRejectedWithError(/refused SIGKILL/);
+    await expectAsync(session.stop()).toBeRejectedWithError(/could not be signaled with SIGKILL/);
 
     expect(session.state).toBe("stopped");
     expect(manager.ownedSessions.has(session)).toBe(true);
@@ -3845,7 +3871,15 @@ describe("ServerSession against a fake server", () => {
         throw new Error("socket destroy failed");
       },
     };
-    session.process = { kill: (value) => (signal = value) };
+    const child = new (require("node:events"))();
+    child.pid = 1;
+    child.kill = (value) => {
+      signal = value;
+      child.signalCode = value;
+      child.emit("exit", null, value);
+      return true;
+    };
+    session.process = child;
 
     expect(() => session.kill()).not.toThrow();
 
@@ -3882,7 +3916,7 @@ describe("ServerSession against a fake server", () => {
     expect(prepared.options.shell).toBe(false);
   });
 
-  it("starts a language server through a Windows .cmd shim", async () => {
+  it("restarts a Windows .cmd server whose launcher exited gracefully", async () => {
     if (process.platform !== "win32") return;
     const batch = path.join(tempDir, "fake-server.cmd");
     fs.writeFileSync(batch, `@echo off\r\n"${process.execPath}" "${FIXTURE}" %*\r\n`);
@@ -3903,13 +3937,102 @@ describe("ServerSession against a fake server", () => {
       launch,
     );
     sessions.push(session);
+    publishSession(manager, session);
 
     await session.start();
 
     expect((await receivedMessages(session)).some(({ method }) => method === "initialize")).toBe(
       true,
     );
+    const replacement = await manager.restart(session);
+    expect(replacement?.state).toBe("running");
+    expect(session.process.exitCode).toBe(0);
+    expect(manager.getLog("batch")).toContain("before its process tree could be verified");
+    await replacement.stop();
   });
+
+  it("restarts a Windows .cmd server after its descendant releases the listening port", async () => {
+    if (process.platform !== "win32") return;
+    const batch = createControlledBatch();
+    const addressFile = path.join(tempDir, "first-port");
+    const replacementAddressFile = path.join(tempDir, "replacement-port");
+    let next = batch.launch(addressFile, { ignoreExit: true });
+    const adapter = {
+      id: "owned-batch",
+      displayName: "Owned Batch Server",
+      grammarScopes: ["source.js"],
+      resolveServer: () => next,
+    };
+    const session = new ServerSession(manager, adapter, tempDir, next);
+    sessions.push(session);
+    publishSession(manager, session);
+    spyOn(manager, "scheduleRestart").and.stub();
+
+    try {
+      await session.start();
+      const port = Number(fs.readFileSync(addressFile, "utf8"));
+      next = batch.launch(replacementAddressFile, { port });
+
+      const replacement = await manager.restart(session);
+
+      expect(replacement?.state).toBe("running");
+      expect(Number(fs.readFileSync(replacementAddressFile, "utf8"))).toBe(port);
+      expect(
+        (await receivedMessages(replacement)).some(({ method }) => method === "initialize"),
+      ).toBe(true);
+      await replacement.stop();
+    } finally {
+      await batch.close(addressFile);
+    }
+  }, 15_000);
+
+  it("keeps ownership when the Windows launcher exits but taskkill cannot verify the tree", async () => {
+    if (process.platform !== "win32") return;
+    const batch = createControlledBatch();
+    const addressFile = path.join(tempDir, "owned-port");
+    const session = new ServerSession(
+      manager,
+      { id: "owned-batch", displayName: "Owned Batch Server", grammarScopes: ["source.js"] },
+      tempDir,
+      batch.launch(addressFile, { ignoreExit: true }),
+    );
+    sessions.push(session);
+    publishSession(manager, session);
+    await session.start();
+
+    const childProcess = require("node:child_process");
+    const spawn = childProcess.spawn;
+    const helper = new (require("node:events"))();
+    helper.kill = jasmine.createSpy("kill taskkill");
+    const { promise: sweeping, resolve: sweepStarted } = Promise.withResolvers();
+    spyOn(childProcess, "spawn").and.callFake((command, args, options) => {
+      if (command !== "taskkill") return spawn(command, args, options);
+      sweepStarted(args);
+      return helper;
+    });
+    const stopping = session.stop();
+    stopping.catch(() => {});
+
+    try {
+      expect(await sweeping).toEqual(["/PID", String(session.process.pid), "/T", "/F"]);
+      await batch.close(addressFile);
+      await until(() => session.processExited);
+
+      expect(manager.ownedSessions.has(session)).toBe(true);
+      expect(manager.sessionPhysicallyExited(session)).toBe(false);
+      helper.emit("error", new Error("taskkill helper unavailable"));
+      await expectAsync(stopping).toBeRejectedWithError(/taskkill helper unavailable/);
+      expect(manager.ownedSessions.has(session)).toBe(true);
+      expect(manager.sessionPhysicallyExited(session)).toBe(false);
+    } finally {
+      await batch.close(addressFile);
+      helper.emit("close", null, null);
+      await stopping.catch(() => {});
+      // This test itself closed the known fixture through its control port.
+      manager.didExitProcess(session);
+      sessions.splice(sessions.indexOf(session), 1);
+    }
+  }, 15_000);
 
   it("retries a refused socket until the spawned server starts listening", async () => {
     const EventEmitter = require("events");

@@ -12,6 +12,7 @@
 //   exitDelay     milliseconds to wait after exit before terminating
 //   ignoreExit    keep running after exit, to exercise the client's hard kill
 //   transport     stdio (default) or ipc
+//   control       loopback port held by the server, with test-owned cleanup
 // Test-only requests: test/getReceived returns every message received so far,
 // test/notify emits params verbatim (server-initiated traffic), and test/crash
 // exits with code 1.
@@ -20,6 +21,27 @@ let buffer = Buffer.alloc(0);
 const config = JSON.parse(process.argv[2] || "{}");
 const received = [];
 if (config.ignoreExit) setInterval(() => {}, 60_000);
+let controlServer;
+if (config.control) {
+  const { port, addressFile, token } = config.control;
+  controlServer = require("node:net").createServer((socket) => {
+    let request = "";
+    socket.setEncoding("utf8");
+    socket.on("data", (text) => (request += text));
+    socket.on("end", () => {
+      if (request === token) process.exit(0);
+    });
+  });
+  controlServer.once("error", (error) => {
+    console.error(error);
+    process.exit(3);
+  });
+  controlServer.listen(port, "127.0.0.1", () => {
+    require("node:fs").writeFileSync(addressFile, String(controlServer.address().port));
+  });
+  // Even an interrupted test can only strand its fixture for a bounded time.
+  setTimeout(() => process.exit(0), 30_000).unref();
+}
 
 function send(message) {
   if (config.transport === "ipc" && process.send) {
@@ -40,7 +62,11 @@ function handle(message) {
   const { id, method, params } = message;
   if (method === "initialize") {
     if (config.hang?.includes(method)) return;
-    return reply(id, { capabilities: config.capabilities || {}, serverInfo: config.serverInfo });
+    const initialized = () =>
+      reply(id, { capabilities: config.capabilities || {}, serverInfo: config.serverInfo });
+    if (controlServer && !controlServer.listening) controlServer.once("listening", initialized);
+    else initialized();
+    return;
   }
   if (method === "shutdown") return reply(id, null);
   if (method === "exit") {
