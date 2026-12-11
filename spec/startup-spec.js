@@ -5,7 +5,11 @@ describe("IDE startup boundaries", () => {
     const script = `
 const assert = require("node:assert/strict");
 const Module = require("node:module");
-const api = Module.createRequire(${JSON.stringify(require.resolve("lumine"))})("@lumine-code/event-kit");
+const coreRequire = Module.createRequire(${JSON.stringify(require.resolve("lumine"))});
+const api = {
+  ...coreRequire("@lumine-code/event-kit"),
+  ServiceSelection: coreRequire("../src/service-selection"),
+};
 const originalLoad = Module._load;
 Module._load = function(specifier, ...args) {
   return specifier === "lumine" ? api : originalLoad.call(this, specifier, ...args);

@@ -1,6 +1,7 @@
 const windowService = require("./helpers/window-service");
 const path = require("node:path");
 const { createRequire } = require("node:module");
+const { CompositeDisposable, Disposable } = require("lumine");
 const fakeStatusBar = (tiles) => ({
   addRightTile(options) {
     const tile = {
@@ -258,7 +259,6 @@ describe("ide package", () => {
     const hub = lumine.packages.serviceHub;
     const stale = hub.provide("autocomplete.suggestion-list", "1.0.0", earlierService);
     const earlier = hub.provide("autocomplete.suggestion-list", "1.0.0", earlierService);
-    const latest = hub.provide("autocomplete.suggestion-list", "1.0.0", latestService);
     const executeOnServer = jasmine.createSpy("executeOnServer");
     const request = {
       editor: embeddedEditor,
@@ -267,6 +267,18 @@ describe("ide package", () => {
         _lspSession: { request: executeOnServer },
       },
     };
+    const cleanup = hub.consume(
+      "spec.suggestion-list-cleanup",
+      "^1.0.0",
+      () => new Disposable(() => provider.onDidInsertSuggestion(request)),
+    );
+    const publications = { registrations: new CompositeDisposable() };
+    hub.provideForActivation("spec.suggestion-list-cleanup", { "1.0.0": {} }, publications);
+    hub.provideForActivation(
+      "autocomplete.suggestion-list",
+      { "1.0.0": latestService },
+      publications,
+    );
     try {
       expect(main.completionProvider).toBe(completionProvider);
       expect(lumine.workspace.getActiveTextEditor()).toBe(activeEditor);
@@ -275,8 +287,7 @@ describe("ide package", () => {
       expect(earlierActivate).not.toHaveBeenCalled();
       expect(latestActivate).toHaveBeenCalledOnceWith(embeddedEditor);
 
-      latest.dispose();
-      provider.onDidInsertSuggestion(request);
+      publications.registrations.dispose();
       expect(earlierActivate).toHaveBeenCalledOnceWith(embeddedEditor);
       expect(latestActivate).toHaveBeenCalledOnceWith(embeddedEditor);
 
@@ -287,9 +298,10 @@ describe("ide package", () => {
       expect(latestActivate).toHaveBeenCalledOnceWith(embeddedEditor);
       expect(executeOnServer).not.toHaveBeenCalled();
     } finally {
+      cleanup.dispose();
       stale.dispose();
       earlier.dispose();
-      latest.dispose();
+      publications.registrations.dispose();
       embeddedEditor.destroy();
       activeEditor.destroy();
     }
