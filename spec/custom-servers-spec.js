@@ -72,6 +72,79 @@ describe("CustomServers", () => {
     expect(manager.adapters.get("config:stable")).toBe(before);
   });
 
+  if (process.platform === "win32") {
+    describe("Windows command lookup", () => {
+      let directory, previousPath, previousExtensions;
+
+      const resolve = (command, signal) =>
+        customServers
+          .buildAdapter("fixture", { command, scopes: ["source.fixture"] })
+          .resolveServer({ rootPath: directory, signal });
+
+      beforeEach(() => {
+        directory = path.dirname(filePath);
+        previousPath = process.env.PATH;
+        previousExtensions = process.env.PATHEXT;
+        process.env.PATH = directory;
+        process.env.PATHEXT = ".BAT;.EXE;.CMD";
+      });
+
+      afterEach(() => {
+        if (previousPath === undefined) delete process.env.PATH;
+        else process.env.PATH = previousPath;
+        if (previousExtensions === undefined) delete process.env.PATHEXT;
+        else process.env.PATHEXT = previousExtensions;
+      });
+
+      it("preserves PATHEXT, paths, and fallback without synchronous PATH probes", async () => {
+        const command = "custom-fixture";
+        const wrapper = path.join(directory, command + ".BAT");
+        const executable = path.join(directory, command + ".EXE");
+        fs.writeFileSync(wrapper, "@echo off\n");
+        fs.writeFileSync(executable, "");
+        const statSync = spyOn(fs, "statSync").and.callThrough();
+        const stat = spyOn(fs.promises, "stat").and.callThrough();
+
+        expect((await resolve(command)).command).toBe(wrapper);
+        const relative = path.relative(process.cwd(), directory);
+        process.env.PATH = relative;
+        expect((await resolve(command)).command).toBe(path.join(relative, command + ".BAT"));
+        expect((await resolve("absent-fixture")).command).toBe("absent-fixture");
+
+        const probes = stat.calls.count();
+        expect((await resolve(executable)).command).toBe(executable);
+        expect((await resolve("tools\\fixture.cmd")).command).toBe("tools\\fixture.cmd");
+        expect(stat.calls.count()).toBe(probes);
+        expect(
+          statSync.calls
+            .allArgs()
+            .some(
+              ([file]) =>
+                typeof file === "string" && path.dirname(path.resolve(file)) === directory,
+            ),
+        ).toBeFalse();
+      });
+
+      it("does not start another PATH probe after an abort during a failed lookup", async () => {
+        const reading = Promise.withResolvers();
+        reading.promise.catch(() => {});
+        const stat = spyOn(fs.promises, "stat").and.returnValue(reading.promise);
+        const controller = new AbortController();
+        const failure = new Error("Server resolution superseded");
+        const result = resolve("custom-fixture", controller.signal);
+        expect(stat).toHaveBeenCalledOnceWith(path.join(directory, "custom-fixture"));
+
+        controller.abort(failure);
+        reading.reject(new Error("Candidate missing"));
+        await expectAsync(result).toBeRejectedWith(failure);
+        await expectAsync(resolve("tools\\fixture.cmd", controller.signal)).toBeRejectedWith(
+          failure,
+        );
+        expect(stat).toHaveBeenCalledTimes(1);
+      });
+    });
+  }
+
   it("disposes a watcher whose activation finishes after disposal", async () => {
     const watcher = {
       path: filePath,
