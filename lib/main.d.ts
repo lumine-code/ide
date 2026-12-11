@@ -293,7 +293,16 @@ export interface DocumentationCodeBlockProjection {
   /** Called with the Tree-sitter root after an error-free parse. */
   validate(root: any): boolean;
 }
-export interface LanguageServerAdapter {
+export interface StdioServer {
+  /** Configuration key for an optional executable or JavaScript entry; changing it restarts the server. */
+  configuredPathKey: string;
+  /** Resolve the fallback from the adapter package, after configured and managed paths are absent. */
+  bundledModule(): string | Promise<string>;
+  args?: string[];
+  /** Permit a configured .cmd or .bat launcher on Windows. Defaults to false. */
+  allowShellWrapper?: boolean;
+}
+export type LanguageServerAdapter = {
   id: string;
   displayName: string;
   /** Blanket LSP languageId fallback; prefer languageIdForScope or the built-in scope table. */
@@ -324,7 +333,6 @@ export interface LanguageServerAdapter {
     globPattern: string | { baseUri: string | { uri: string; name?: string }; pattern: string };
     kind?: number;
   }>;
-  resolveServer(context: ServerResolutionContext): Promise<ServerLaunch | null>;
   /** Opt in to the editor installing, updating and removing this server. */
   managedServer?: ManagedServerDescriptor;
   /** Name of a custom-managed toolchain when it differs from the language server. */
@@ -467,7 +475,13 @@ export interface LanguageServerAdapter {
     | null
     | undefined
     | Promise<{ uri: string; position: { line: number; character: number } } | null | undefined>;
-}
+} & (
+  | {
+      resolveServer(context: ServerResolutionContext): Promise<ServerLaunch | null>;
+      stdioServer?: never;
+    }
+  | { stdioServer: StdioServer; resolveServer?: never }
+);
 export interface RequestOptions {
   /** Aborting settles the request locally, whatever the server does next. */
   signal?: AbortSignal;

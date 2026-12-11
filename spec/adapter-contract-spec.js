@@ -44,6 +44,30 @@ describe("language-server adapter contract", () => {
     expect(value.documentSymbolScopes).toEqual([]);
   });
 
+  it("validates a declarative stdio launch without resolving its bundled module", () => {
+    const { resolveServer, ...identity } = adapter();
+    const stdioServer = {
+      configuredPathKey: "example.serverPath",
+      bundledModule: jasmine.createSpy("resolve bundled module"),
+      args: ["--stdio"],
+      allowShellWrapper: true,
+    };
+    expect(() => validateAdapter({ ...identity, stdioServer })).not.toThrow();
+    expect(stdioServer.bundledModule).not.toHaveBeenCalled();
+    expect(() => validateAdapter({ ...identity, resolveServer, stdioServer })).toThrowError(
+      /stdioServer.*resolveServer/,
+    );
+    for (const [key, value] of [
+      ["configuredPathKey", " "],
+      ["bundledModule", "server.js"],
+      ["args", ["--stdio", "\0"]],
+      ["allowShellWrapper", "true"],
+    ])
+      expect(() => validateAdapter({ ...identity, stdioServer: { ...stdioServer, [key]: value } }))
+        .withContext(key)
+        .toThrowError(new RegExp(`stdioServer\\.${key}`));
+  });
+
   it("accepts either file-name case policy without changing its declaration", () => {
     for (const caseSensitiveFileNames of [undefined, true, false]) {
       const value = { ...adapter(), caseSensitiveFileNames };

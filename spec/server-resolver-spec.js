@@ -4,6 +4,7 @@ const path = require("node:path");
 const {
   createServerResolver,
   mergeEnvironment,
+  resolveAdapterServer,
   validateServerLaunch,
 } = require("../lib/server-resolver");
 
@@ -301,6 +302,35 @@ describe("shared language server resolution", () => {
     expect(await api.validateFile("C:\\First\\shim.cmd", { allowShellWrapper: true })).toBe(
       "C:\\First\\shim.cmd",
     );
+
+    const configuredPathKey = "fixture.serverPath";
+    const wrapper = "C:\\First\\shim.cmd";
+    spyOn(lumine.config, "get")
+      .and.callThrough()
+      .withArgs(configuredPathKey)
+      .and.returnValue(wrapper);
+    const stdioServer = {
+      configuredPathKey,
+      bundledModule: jasmine.createSpy("bundled entry"),
+      args: ["--stdio"],
+    };
+    const context = {
+      resolver: api,
+      rootPath: "C:\\Project With Spaces",
+      getManagedServer: jasmine.createSpy("managed installation"),
+    };
+    await expectAsync(resolveAdapterServer({ stdioServer }, context)).toBeRejectedWithError(
+      /shell wrapper/,
+    );
+    stdioServer.allowShellWrapper = true;
+    expect(await resolveAdapterServer({ stdioServer }, context)).toEqual({
+      command: wrapper,
+      args: ["--stdio"],
+      cwd: context.rootPath,
+      transport: "stdio",
+    });
+    expect(context.getManagedServer).not.toHaveBeenCalled();
+    expect(stdioServer.bundledModule).not.toHaveBeenCalled();
   });
   it("preserves filesystem failure context and code for companion validation", async () => {
     try {

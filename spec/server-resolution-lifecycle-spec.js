@@ -42,6 +42,46 @@ describe("server resolution ownership", () => {
     expect(initialize).toHaveBeenCalledTimes(1);
     expect(managed.installFor).toHaveBeenCalledOnceWith(adapter);
   });
+  it("starts a declarative stdio server and replaces it when its configured path changes", async () => {
+    const configuredPathKey = "resolver-lifecycle.serverPath";
+    const bundledModule = jasmine.createSpy("bundled entry").and.returnValue(__filename);
+    const adapter = {
+      id: "resolver-lifecycle",
+      displayName: "Resolver Lifecycle",
+      grammarScopes: ["source.resolver-lifecycle"],
+      stdioServer: { configuredPathKey, bundledModule, args: ["--stdio"] },
+    };
+    manager.registerAdapter(adapter);
+    spyOn(Session.prototype, "start").and.callFake(async function () {
+      this.state = "running";
+    });
+    spyOn(Session.prototype, "stop").and.callFake(async function () {
+      this.state = "stopped";
+    });
+    try {
+      const bundled = await manager.ensureSession(adapter, rootPath);
+      expect(bundled.launch).toEqual(
+        jasmine.objectContaining({ command: process.execPath, cwd: rootPath, transport: "stdio" }),
+      );
+      expect(bundled.launch.args.slice(-2)).toEqual([__filename, "--stdio"]);
+      expect(bundledModule).toHaveBeenCalledOnceWith();
+
+      const restart = spyOn(manager, "restartAdapter").and.callThrough();
+      lumine.config.set(configuredPathKey, process.execPath);
+      expect(restart).toHaveBeenCalledOnceWith(adapter, { reportErrors: true });
+      const [configured] = await restart.calls.mostRecent().returnValue;
+      expect(configured.launch).toEqual({
+        command: process.execPath,
+        cwd: rootPath,
+        transport: "stdio",
+        args: ["--stdio"],
+      });
+      expect(bundledModule).toHaveBeenCalledTimes(1);
+    } finally {
+      await manager.unregisterAdapter(adapter);
+      lumine.config.unset(configuredPathKey);
+    }
+  });
   it("rejects an invalid launch before stopping a healthy source", async () => {
     const adapter = adapterFor(async () => ({ command: "server", transport: "bad-transport" }));
     manager.registerAdapter(adapter);
