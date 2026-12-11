@@ -124,6 +124,36 @@ describe("Managed server bounded GET retries", () => {
     ).toBeRejected();
     expect(calls).toBe(1);
   });
+
+  for (const phase of ["headers", "body"]) {
+    it(`ends an uncooperative ${phase} wait at the caller's abort`, async () => {
+      const controller = new AbortController();
+      const reason = new Error("Install retired");
+      let entered;
+      const started = new Promise((resolve) => (entered = resolve));
+      let rejectLate;
+      const hold = () => {
+        entered();
+        return new Promise((_, reject) => (rejectLate = reject));
+      };
+      let calls = 0;
+      const request = fetchWithRetry(
+        () => {
+          calls++;
+          return phase === "headers" ? hold() : reply();
+        },
+        "https://server",
+        { signal: controller.signal },
+        phase === "body" ? hold : undefined,
+      );
+      await started;
+      controller.abort(reason);
+      await expectAsync(request).toBeRejectedWith(reason);
+      rejectLate(new Error("Late transport failure"));
+      expect(calls).toBe(1);
+    });
+  }
+
   it("recognizes transport errors from another package realm", async () => {
     const error = require("node:vm").runInNewContext("new TypeError('fetch failed')");
     let calls = 0;

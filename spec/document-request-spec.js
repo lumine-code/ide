@@ -42,16 +42,20 @@ describe("synchronized document requests", () => {
   });
 
   it("selects the adapter and joins pending synchronization before sending its URI", async () => {
-    let synchronized;
-    session.waitForDocumentSync.and.returnValue(
-      new Promise((resolve) => {
-        synchronized = resolve;
-      }),
-    );
+    const buffer = { getTextRevision: () => 1 };
+    editor.getBuffer = () => buffer;
+    spyOn(editor, "getText").and.callThrough();
+    const syncing = Promise.withResolvers();
+    const ready = Promise.withResolvers();
+    session.waitForDocumentSync.and.callFake(() => {
+      syncing.resolve();
+      return ready.promise;
+    });
     const pending = request();
-    for (let i = 0; i < 5; i++) await Promise.resolve();
+    await syncing.promise;
     expect(session.request).not.toHaveBeenCalled();
-    synchronized();
+    expect(editor.getText).not.toHaveBeenCalled();
+    ready.resolve();
     const response = await pending;
     const signal = session.request.calls.mostRecent().args[2].signal;
     expect(manager.activeSessionsForEditor).toHaveBeenCalledWith(editor, {
@@ -69,14 +73,19 @@ describe("synchronized document requests", () => {
       { signal, editor },
     );
     expect(response.document).toEqual({ uri: "untitled:current", version: 4, text: "current" });
+    expect(editor.getText).toHaveBeenCalledTimes(1);
     expect(response.isCurrent()).toBeTrue();
     document.version++;
     expect(response.isCurrent()).toBeFalse();
   });
 
   it("returns no response when the requested adapter is absent", async () => {
+    const buffer = { getTextRevision: () => 1 };
+    editor.getBuffer = () => buffer;
+    spyOn(editor, "getText");
     manager.activeSessionsForEditor.and.resolveTo([{ adapter: { id: "other" } }]);
     expect(await request()).toBeNull();
+    expect(editor.getText).not.toHaveBeenCalled();
     expect(session.request).not.toHaveBeenCalled();
   });
 
@@ -176,6 +185,18 @@ describe("synchronized document requests", () => {
     manager.activeSessionsForEditor.and.callFake(async () => {
       filePath = "replacement.dat";
       return [session];
+    });
+    await expectAsync(request()).toBeRejectedWith(
+      jasmine.objectContaining({ code: "IDE_DOCUMENT_CHANGED" }),
+    );
+    expect(session.request).not.toHaveBeenCalled();
+  });
+
+  it("rejects a replacement buffer with the same revision", async () => {
+    let buffer = { getTextRevision: () => 1 };
+    editor.getBuffer = () => buffer;
+    session.waitForDocumentSync.and.callFake(async () => {
+      buffer = { getTextRevision: () => 1 };
     });
     await expectAsync(request()).toBeRejectedWith(
       jasmine.objectContaining({ code: "IDE_DOCUMENT_CHANGED" }),

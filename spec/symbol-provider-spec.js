@@ -213,6 +213,23 @@ describe("symbol services", () => {
     expect(session.request.calls.first().args[1].position).toEqual({ line: 3, character: 4 });
   });
 
+  it("withdraws a cancelled definition eligibility check while the server is still starting", async () => {
+    const session = addSession("js", [], { capabilities: { definitionProvider: true } });
+    let ready;
+    const starting = new Promise((resolve) => (ready = resolve));
+    const active = spyOn(manager, "activeSessionsForEditor").and.returnValue(starting);
+    const editor = { getPath: () => path.join(root, "source.js") };
+    const controller = new AbortController();
+    const pending = provider.canProvideDefinitions(editor, { signal: controller.signal });
+    const remaining = provider.canProvideDefinitions(editor);
+    expect(active).toHaveBeenCalledWith(editor, { signal: controller.signal });
+    controller.abort();
+    expect(await pending).toBeFalse();
+    ready([session]);
+    expect(await remaining).toBeTrue();
+    expect(session.request).not.toHaveBeenCalled();
+  });
+
   it("settles a timed-out document request before its server is ready", async () => {
     jasmine.useRealClock();
     addSession("js", [], { capabilities: { documentSymbolProvider: true } });

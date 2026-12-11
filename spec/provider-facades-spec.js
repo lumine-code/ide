@@ -28,6 +28,22 @@ describe("Provider facade activation ownership", () => {
     fresh?.dispose();
   });
 
+  it("skips lazy provider activation for an already cancelled Hyperclick lookup", async () => {
+    const suggestion = await first.hyperclick.getSuggestionForWord(
+      {},
+      "link",
+      [
+        [0, 0],
+        [0, 4],
+      ],
+      {
+        signal: AbortSignal.abort(),
+      },
+    );
+    expect(suggestion).toBeUndefined();
+    expect(main.ensureProviders).not.toHaveBeenCalled();
+  });
+
   it("prevents retained formatting and invalidating services from reaching a later activation", async () => {
     const oldFormatting = first.codeFormatFile;
     const oldCodeLens = first.codeLens;
@@ -42,6 +58,11 @@ describe("Provider facade activation ownership", () => {
       () => oldCodeLens.codeLenses({}),
       () => oldCodeLens.resolveCodeLens({}),
       () => oldSemanticTokens.semanticTokensInRange({}, [0, 1]),
+      () =>
+        first.hyperclick.getSuggestionForWord({}, "link", [
+          [0, 0],
+          [0, 4],
+        ]),
     ]) {
       expect(invoke).toThrowMatching((error) => error.name === "AbortError");
     }

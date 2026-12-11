@@ -1,4 +1,5 @@
 const DocumentFeatures = require("../lib/document-features");
+const ProviderFacades = require("../lib/provider-facades");
 const C = require("../lib/converters");
 const { Emitter } = require("lumine");
 
@@ -25,8 +26,8 @@ const makeEditor = () => {
 const makeSession = (respond, options = {}) => ({
   requests: [],
   capabilityOptions: (method) => options[method],
-  async request(method, params) {
-    this.requests.push({ method, params });
+  async request(method, params, options) {
+    this.requests.push({ method, params, options });
     return respond(method, params);
   },
 });
@@ -45,13 +46,19 @@ const makeManager = (session) => ({
 });
 
 describe("DocumentFeatures", () => {
-  let features, editor;
+  let features, editor, facades;
 
   beforeEach(() => {
     editor = makeEditor();
+    facades = new ProviderFacades({
+      ensureProviders: () => ({ documentFeatures: features }),
+    });
   });
 
-  afterEach(() => features?.destroy());
+  afterEach(() => {
+    facades.dispose();
+    features?.destroy();
+  });
 
   it("provides cached document links and resolves a lazy target only on click", async () => {
     const source = { range: lspRange(0, 0, 4), data: 7 };
@@ -82,11 +89,11 @@ describe("DocumentFeatures", () => {
     manager.showDocument.and.returnValue(revealed.promise);
     features = new DocumentFeatures(manager);
 
-    const suggestion = await features.hyperclickProvider.getSuggestionForWord(editor, "link", {
+    const suggestion = await facades.hyperclick.getSuggestionForWord(editor, "link", {
       start: { row: 0, column: 0 },
       end: { row: 0, column: 4 },
     });
-    await features.hyperclickProvider.getSuggestionForWord(editor, "link", [
+    await facades.hyperclick.getSuggestionForWord(editor, "link", [
       [0, 0],
       [0, 4],
     ]);
@@ -123,7 +130,58 @@ describe("DocumentFeatures", () => {
     expect(navigation.isCurrent()).toBeTrue();
   });
 
-  for (const event of ["text", "path", "grammar", "destroy", "features"]) {
+  it("releases an abandoned hover without cancelling another wait for the same session", async () => {
+    const ready = Promise.withResolvers();
+    const session = makeSession(() => []);
+    const manager = makeManager(session);
+    manager.activeSessionForFeature.and.returnValue(ready.promise);
+    features = new DocumentFeatures(manager);
+    const controller = new AbortController();
+    const abandoned = features.documentLinks(editor, controller.signal);
+    const next = features.documentLinks(editor);
+    controller.abort();
+    expect(await abandoned).toBeNull();
+    expect(manager.activeSessionForFeature.calls.argsFor(0)[3].signal.aborted).toBeTrue();
+    expect(manager.activeSessionForFeature.calls.argsFor(1)[3].signal.aborted).toBeFalse();
+    ready.resolve(session);
+    expect((await next).links).toEqual([]);
+    expect(session.requests.length).toBe(1);
+  });
+
+  it("stops a superseded link RPC without tying the shared cache to a pointer", async () => {
+    const pending = Promise.withResolvers();
+    const link = { range: lspRange(0, 0, 4), target: "file:///C:/project/current.js" };
+    const session = makeSession(() => (session.requests.length === 1 ? pending.promise : [link]));
+    features = new DocumentFeatures(makeManager(session));
+    const lookup = (signal) =>
+      facades.hyperclick.getSuggestionForWord(
+        editor,
+        "link",
+        [
+          [0, 0],
+          [0, 4],
+        ],
+        { signal },
+      );
+    const first = new AbortController();
+    const second = new AbortController();
+    const abandoned = lookup(first.signal);
+    await flushMicrotasks();
+    const current = lookup(second.signal);
+    first.abort();
+    expect(await abandoned).toBeUndefined();
+    expect(session.requests[0].options.signal.aborted).toBeTrue();
+    expect(session.requests[0].options.editor).toBe(editor);
+    expect((await current).callback).toEqual(jasmine.any(Function));
+    expect(session.requests[1].options.signal.aborted).toBeFalse();
+    second.abort();
+    pending.resolve([]);
+    await flushMicrotasks();
+    expect((await lookup()).callback).toEqual(jasmine.any(Function));
+    expect(session.requests.length).toBe(2);
+  });
+
+  for (const event of ["text", "path", "grammar", "destroy", "features", "availability"]) {
     it(`does not cache document links invalidated by ${event} while waiting for RPC`, async () => {
       const emitter = new Emitter();
       let resolve;
@@ -139,13 +197,15 @@ describe("DocumentFeatures", () => {
       editor.onDidChangeGrammar = (callback) => emitter.on("grammar", callback);
       editor.onDidDestroy = (callback) => emitter.on("destroy", callback);
       manager.onDidChangeFeatures = (callback) => emitter.on("features", callback);
+      manager.onDidChangeDocumentAvailability = (callback) => emitter.on("availability", callback);
       features = new DocumentFeatures(manager);
       try {
         const request = features.documentLinks(editor);
         await flushMicrotasks();
-        emitter.emit(event);
-        resolve([source]);
+        emitter.emit(event, { editor });
+        expect(session.requests[0].options.signal.aborted).toBeTrue();
         expect(await request).toBeNull();
+        resolve([source]);
         expect(features.linkCaches.get(editor)).toBeUndefined();
         expect((await features.documentLinks(editor)).links).toEqual([source]);
         expect(calls).toBe(2);
@@ -176,8 +236,9 @@ describe("DocumentFeatures", () => {
       ]);
       const click = suggestion.callback();
       emitter.emit("text");
-      resolve({ ...source, target: "file:///C:/project/target.js" });
+      expect(session.requests.at(-1).options.signal.aborted).toBeTrue();
       expect(await click).toBe(false);
+      resolve({ ...source, target: "file:///C:/project/target.js" });
       expect(manager.showDocument).not.toHaveBeenCalled();
       expect(await suggestion.callback()).toBe(false);
     } finally {
@@ -195,8 +256,9 @@ describe("DocumentFeatures", () => {
     const request = features.documentLinks(editor);
     await flushMicrotasks();
     features.destroy();
-    resolve([{ range: lspRange(0, 0, 4), target: "https://example.com" }]);
+    expect(session.requests[0].options.signal.aborted).toBeTrue();
     expect(await request).toBeNull();
+    resolve([{ range: lspRange(0, 0, 4), target: "https://example.com" }]);
     expect(await features.documentLinks(editor)).toBeNull();
   });
 
@@ -206,11 +268,10 @@ describe("DocumentFeatures", () => {
     spyOn(lumine.shell, "openExternal");
 
     expect(
-      await features.followDocumentLink(
-        session,
-        { range: lspRange(0, 0, 4), target: "command:run-arbitrary-code" },
-        false,
-      ),
+      await features.followDocumentLink(features.commandContext(editor), {
+        range: lspRange(0, 0, 4),
+        target: "command:run-arbitrary-code",
+      }),
     ).toBe(false);
     expect(lumine.shell.openExternal).not.toHaveBeenCalled();
   });
@@ -223,11 +284,10 @@ describe("DocumentFeatures", () => {
     spyOn(lumine.notifications, "addWarning");
 
     expect(
-      await features.followDocumentLink(
-        session,
-        { range: lspRange(0, 0, 4), target: "mailto:issues@example.com" },
-        false,
-      ),
+      await features.followDocumentLink(features.commandContext(editor), {
+        range: lspRange(0, 0, 4),
+        target: "mailto:issues@example.com",
+      }),
     ).toBe(false);
     expect(lumine.notifications.addWarning).toHaveBeenCalledWith(
       "Unable to open the language server link.",
@@ -240,7 +300,8 @@ describe("DocumentFeatures", () => {
     features = new DocumentFeatures(makeManager(session));
     const warning = spyOn(lumine.notifications, "addWarning");
 
-    expect(await features.followDocumentLink(session, { data: 7 }, true)).toBe(false);
+    const source = { session, canResolve: true, ...features.commandContext(editor) };
+    expect(await features.followDocumentLink(source, { data: 7 })).toBe(false);
     expect(warning).toHaveBeenCalledWith("Language server request 'documentLink/resolve' failed.", {
       detail: "link expired",
       dismissable: true,

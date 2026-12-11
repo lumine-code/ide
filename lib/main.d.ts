@@ -592,7 +592,7 @@ export interface WorkspaceSymbolProvider {
 export interface DefinitionProvider {
   name: string;
   packageName: string;
-  canProvideDefinitions(editor: TextEditor): Promise<boolean>;
+  canProvideDefinitions(editor: TextEditor, request?: { signal?: AbortSignal }): Promise<boolean>;
   getDefinitions(
     editor: TextEditor,
     options?: {
@@ -613,6 +613,7 @@ export interface DocumentLinkHyperclickProvider {
     editor: TextEditor,
     text: string,
     range: LumineRange,
+    options?: { signal?: AbortSignal },
   ): Promise<HyperclickSuggestion | undefined>;
 }
 export interface LanguageServerSession {
