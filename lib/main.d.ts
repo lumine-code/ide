@@ -702,7 +702,7 @@ export interface LanguageServerService {
   /** Every running session serving that editor, in adapter registration order. */
   activeSessionsForEditor(
     editor: TextEditor,
-    options?: { adapterId?: string },
+    options?: { adapterId?: string; signal?: AbortSignal },
   ): Promise<LanguageServerSession[]>;
   /** Routes through the selected adapter after document synchronization; rejects stale source generations. */
   requestForDocument<T = unknown>(

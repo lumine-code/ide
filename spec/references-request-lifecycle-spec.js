@@ -44,6 +44,99 @@ describe("References request lifecycle", () => {
     });
   const session = (request) => ({ supports: () => true, request });
 
+  it("keeps a panel lookup in one window alive during highlighting in another", async () => {
+    jasmine.useRealClock();
+    const workspace = lumine.workspace;
+    const local = await workspace.open();
+    const extra = await workspace.openEditorWindow({ show: false });
+    const remote = workspace.buildTextEditor();
+    extra.getEditorContainer().getActivePane().activateItem(remote, { activatePane: true });
+    const outbound = new PassThrough();
+    const inbound = new PassThrough();
+    const connection = RpcConnection.stdio({ stdout: inbound, stdin: outbound });
+    const server = RpcConnection.stdio({ stdout: outbound, stdin: inbound });
+    const started = deferred(),
+      reply = deferred();
+    server.onRequest("textDocument/references", ({ position }) => {
+      if (position.character !== 1) return [location];
+      started.resolve();
+      return reply.promise;
+    });
+    connection.listen();
+    server.listen();
+    provider = createProvider(async () => [session(connection.request.bind(connection))]);
+    try {
+      const panel = provider.findReferences(local, new Point(0, 1), { intent: "panel" });
+      await started.promise;
+      const highlight = await provider.findReferences(remote, new Point(0, 2), {
+        intent: "highlight",
+      });
+      expect(highlight?.references.length).toBe(1);
+      const otherPanel = await provider.findReferences(remote, new Point(0, 2), {
+        intent: "panel",
+      });
+      expect(otherPanel?.references.length).toBe(1);
+      reply.resolve([location]);
+      expect((await panel)?.references.length).toBe(1);
+    } finally {
+      reply.resolve([location]);
+      provider.dispose();
+      connection.dispose();
+      server.dispose();
+      await workspace.discardEditorWindows();
+    }
+  });
+
+  it("keeps a panel's captured position when highlighting follows a moved cursor", async () => {
+    const panelReply = deferred(),
+      highlightReply = deferred(),
+      highlightStarted = deferred();
+    const server = session((_method, { position }, { signal }) => {
+      if (position.character === 1) return panelReply.promise;
+      highlightStarted.resolve(signal);
+      return highlightReply.promise;
+    });
+    provider = createProvider(async () => [server]);
+    const panel = provider.findReferences(editor, new Point(0, 1), { intent: "panel" });
+    const highlight = provider.findReferences(editor, new Point(0, 2), { intent: "highlight" });
+    const highlightSignal = await highlightStarted.promise;
+    emitter.emit("cursor");
+    expect(highlightSignal.aborted).toBeTrue();
+    expect(await highlight).toBeNull();
+    panelReply.resolve([location]);
+    expect((await panel)?.references.length).toBe(1);
+    highlightReply.resolve([location]);
+  });
+
+  for (const phase of ["startup", "RPC"]) {
+    it(`propagates a caller abort during ${phase} without waiting for a stalled reply`, async () => {
+      const held = deferred(),
+        started = deferred();
+      const server = session((_method, _params, { signal }) => {
+        started.resolve(signal);
+        return held.promise;
+      });
+      provider = createProvider((_editor, { signal }) => {
+        if (phase === "RPC") return [server];
+        started.resolve(signal);
+        return held.promise;
+      });
+      const controller = new AbortController();
+      const reference = provider.findReferences(editor, new Point(0, 1), {
+        signal: controller.signal,
+      });
+      const signal = await started.promise;
+      try {
+        const reason = new Error("Reference lookup was retired by its caller");
+        controller.abort(reason);
+        expect(signal.reason).toBe(reason);
+        expect(await reference).toBeNull();
+      } finally {
+        held.resolve(phase === "RPC" ? [location] : [server]);
+      }
+    });
+  }
+
   it("does not let an older readiness wait cancel or send a newer lookup", async () => {
     const older = deferred(),
       newer = deferred();
@@ -83,9 +176,10 @@ describe("References request lifecycle", () => {
   it("observes buffer cursor changes when the editor exposes that channel", async () => {
     editor.onDidChangeCursorBufferPosition = (callback) => emitter.on("buffer-cursor", callback);
     const readiness = deferred();
-    provider = createProvider(() => readiness.promise);
+    const active = jasmine.createSpy("active sessions").and.returnValue(readiness.promise);
+    provider = createProvider(active);
     const result = provider.findReferences(editor, new Point(0, 2));
-    const signal = provider.abortController.signal;
+    const { signal } = active.calls.mostRecent().args[1];
 
     emitter.emit("cursor");
     expect(signal.aborted).toBeFalse();
@@ -101,16 +195,18 @@ describe("References request lifecycle", () => {
   it("cancels startup and releases request subscriptions when disposed", async () => {
     const readiness = deferred();
     const request = jasmine.createSpy("request").and.resolveTo([location]);
-    provider = createProvider(() => readiness.promise);
+    const active = jasmine.createSpy("active sessions").and.returnValue(readiness.promise);
+    const subscription = emitter.on("destroy", () => {});
+    spyOn(subscription, "dispose").and.callThrough();
+    spyOn(editor, "onDidDestroy").and.returnValue(subscription);
+    provider = createProvider(active);
     const result = provider.findReferences(editor, new Point(0, 2));
-    const subscriptions = provider.requestSubscriptions;
-    spyOn(subscriptions, "dispose").and.callThrough();
-    const signal = provider.abortController.signal;
+    const { signal } = active.calls.mostRecent().args[1];
     provider.dispose();
     expect(signal.aborted).toBe(true);
-    expect(subscriptions.dispose).toHaveBeenCalled();
-    readiness.resolve([session(request)]);
+    expect(subscription.dispose).toHaveBeenCalled();
     expect(await result).toBeNull();
+    readiness.resolve([session(request)]);
     expect(request).not.toHaveBeenCalled();
     expect(await provider.findReferences(editor, new Point(0, 2))).toBeNull();
   });
@@ -133,27 +229,27 @@ describe("References request lifecycle", () => {
       expect(signal.aborted).toBe(true);
       reply.resolve([location]);
       expect(await request).toBeNull();
-      expect(provider.abortController).toBeNull();
     });
   }
 
   it("abandons a text change before RPC and releases completed request listeners", async () => {
     const readiness = deferred(),
       request = jasmine.createSpy("request").and.resolveTo([location]);
-    provider = createProvider(() => readiness.promise);
+    const active = jasmine.createSpy("active sessions").and.returnValue(readiness.promise);
+    provider = createProvider(active);
     const result = provider.findReferences(editor, new Point(0, 2));
-    const controller = provider.abortController;
+    const first = active.calls.mostRecent().args[1].signal;
     emitter.emit("text");
     readiness.resolve([session(request)]);
     expect(await result).toBeNull();
     expect(request).not.toHaveBeenCalled();
-    provider = createProvider(async () => [session(request)]);
+    active.and.resolveTo([session(request)]);
     const completed = provider.findReferences(editor, new Point(0, 2));
-    const current = provider.abortController;
+    const current = active.calls.mostRecent().args[1].signal;
     expect((await completed).references.length).toBe(1);
     emitter.emit("text");
-    expect(controller.signal.aborted).toBe(true);
-    expect(current.signal.aborted).toBe(false);
+    expect(first.aborted).toBe(true);
+    expect(current.aborted).toBe(false);
   });
 
   it("treats only tagged stale projections as cancellation and preserves genuine failures", async () => {
@@ -178,6 +274,23 @@ describe("References request lifecycle", () => {
       ]);
       await expectAsync(provider.findReferences(editor, new Point(0, 2))).toBeRejectedWith(error);
     }
+  });
+
+  it("cancels the other RPCs while reporting the first server failure", async () => {
+    const failure = new Error("server references failed");
+    let remainingSignal;
+    const pending = session((_method, _params, { signal }) => {
+      remainingSignal = signal;
+      return new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    });
+    const broken = session(() => {
+      throw failure;
+    });
+    provider = createProvider(async () => [pending, broken]);
+    await expectAsync(provider.findReferences(editor, new Point(0, 2))).toBeRejectedWith(failure);
+    expect(remainingSignal.aborted).toBeTrue();
   });
 
   for (const state of ["stopping", "stopped", "failed"]) {
@@ -211,8 +324,6 @@ describe("References request lifecycle", () => {
         connection.dispose();
         expect(await pending).toBeNull();
         expect(signal.aborted).toBe(true);
-        expect(provider.abortController).toBeNull();
-        expect(provider.requestSubscriptions).toBeNull();
       } finally {
         connection.dispose();
         lifecycle.dispose();

@@ -447,8 +447,9 @@ describe("ReferencesProvider", () => {
     const provider = new ReferencesProvider(managerWith(session));
 
     // The cursor rests, then moves again before the server has answered.
-    const superseded = provider.findReferences(stubEditor(), { row: 0, column: 8 });
-    const current = provider.findReferences(stubEditor(), { row: 0, column: 9 });
+    const editor = stubEditor();
+    const superseded = provider.findReferences(editor, { row: 0, column: 8 });
+    const current = provider.findReferences(editor, { row: 0, column: 9 });
     release();
 
     // Cancelling our own request is not a failure: rejecting here is what put
