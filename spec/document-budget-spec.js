@@ -444,6 +444,18 @@ describe("language-server document allocation budgets", () => {
     expect(messages("textDocument/didOpen").length).toBe(1);
   });
 
+  it("retires an oversized transformation when only the source path revision changes", () => {
+    const read = spyOn(editor, "getText").and.throwError("unnecessary source read");
+    const buffer = editor.getBuffer();
+    let revision = buffer.getPathRevision();
+    spyOn(buffer, "getPathRevision").and.callFake(() => revision);
+    expect(() => Budget.assertTextBudget("x".repeat(MIB + 1), editor)).toThrow();
+    expect(Budget.editorAvailable(editor)).toBeFalse();
+    revision += 2;
+    expect(Budget.editorAvailable(editor)).toBeTrue();
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("invalidates rendered provider state on budget changes without copying text", () => {
     lumine.config.set(Budget.SETTING, 2);
     editor.setText("x".repeat(MIB + 1));

@@ -238,6 +238,17 @@ describe("Staged file operation preparations", () => {
     expect(other.getText()).toBe("unrelated change\n");
   });
 
+  it("rejects a target moved away and back to the staged path", async () => {
+    const editor = await open("moved.test");
+    const original = editor.getPath();
+    sessionFor(async () => editFor(original), editor);
+    const stage = await manager.prepareRenameFiles(payload());
+    editor.getBuffer().setPath(path.join(directory, "temporary.test"));
+    editor.getBuffer().setPath(original);
+    expect(await stage.commit()).toBe(false);
+    expect(editor.getText()).toBe("original\n");
+  });
+
   it("rejects a replaced document generation even when its version is unchanged", async () => {
     const editor = await open("generation.test");
     const session = sessionFor(async () => editFor(editor.getPath()), editor);

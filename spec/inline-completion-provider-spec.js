@@ -145,4 +145,17 @@ describe("Language-server inline completion edit mapping", () => {
     const traffic = await session.request("test/getReceived");
     expect(traffic.some(({ method }) => method === "workspace/executeCommand")).toBeFalse();
   });
+
+  it("retires the suggestion and acceptance after a path round trip", async () => {
+    await start([{ insertText: "hello", command: COMMAND }]);
+    const [completion] = await request({ triggerKind: "invoked" });
+    expect(completion.isApplicable()).toBeTrue();
+    const original = editor.getPath();
+    editor.getBuffer().setPath(path.join(root, "temporary.txt"));
+    editor.getBuffer().setPath(original);
+    expect(completion.isApplicable()).toBeFalse();
+    await completion.didAccept();
+    const traffic = await session.request("test/getReceived");
+    expect(traffic.some(({ method }) => method === "workspace/executeCommand")).toBeFalse();
+  });
 });

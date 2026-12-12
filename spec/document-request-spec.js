@@ -89,6 +89,52 @@ describe("synchronized document requests", () => {
     expect(session.request).not.toHaveBeenCalled();
   });
 
+  it("retires a delivered result after a move away and back without re-reading text", async () => {
+    let pathRevision = 0;
+    const buffer = { getTextRevision: () => 1, getPathRevision: () => pathRevision };
+    editor.getBuffer = () => buffer;
+    const read = spyOn(editor, "getText").and.callThrough();
+    const result = await request();
+    expect(result.isCurrent()).toBeTrue();
+    pathRevision += 2;
+    expect(result.isCurrent()).toBeFalse();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a retained split current only while its buffer owns the synchronized source", async () => {
+    const buffer = { getTextRevision: () => 1 };
+    editor.getBuffer = () => buffer;
+    document.editors = new Map([[editor, {}]]);
+    const reply = await request();
+    document.editor = { getBuffer: () => buffer };
+    expect(reply.isCurrent()).toBeTrue();
+    document.editor = { getBuffer: () => ({ getTextRevision: () => 1 }) };
+    expect(reply.isCurrent()).toBeFalse();
+  });
+
+  it("checks the produced text budget for an editor without a reported source length", async () => {
+    spyOn(lumine.config, "get")
+      .and.callThrough()
+      .withArgs("ide.maxDocumentSize")
+      .and.returnValue(8 / 1024 / 1024);
+    source = "too large";
+    await expectAsync(request()).toBeRejectedWith(
+      jasmine.objectContaining({ code: "IDE_DOCUMENT_SIZE_LIMIT" }),
+    );
+    expect(manager.activeSessionsForEditor).not.toHaveBeenCalled();
+    expect(session.request).not.toHaveBeenCalled();
+    source = "small";
+    expect((await request()).document.text).toBe(source);
+  });
+
+  it("retains cancellation of a delivered result after removing source listeners", async () => {
+    const controller = new AbortController();
+    const reply = await request({ signal: controller.signal });
+    expect(reply.isCurrent()).toBeTrue();
+    controller.abort();
+    expect(reply.isCurrent()).toBeFalse();
+  });
+
   it("does not read or send a document with no grammar", async () => {
     spyOn(editor, "getGrammar").and.returnValue(lumine.grammars.nullGrammar);
     spyOn(editor, "getText");

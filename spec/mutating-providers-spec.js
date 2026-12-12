@@ -93,6 +93,18 @@ describe("CodeFormatProvider", () => {
     selectionEditor = null;
   });
 
+  it("rejects a formatter response after a path round trip with unchanged text", async () => {
+    const editor = buildSelectionEditor();
+    const session = sessionWith(() => {
+      editor.getBuffer().setPath(filePath);
+      editor.getBuffer().setPath(null);
+      return [{ range: lspRange(0, 0, 5), newText: "let  " }];
+    });
+    const provider = new CodeFormatProvider(managerWith(session));
+    expect(await provider.formatFile(editor)).toBeNull();
+    expect(editor.getText()).toBe("const value = 1;");
+  });
+
   it("cancels a range invocation whose selection changes while projection preparation is pending", async () => {
     const editor = buildSelectionEditor();
     let started, finish;
