@@ -17,6 +17,7 @@ const stubEditor = (scopeName = "source.js") => ({
   getRootScopeDescriptor: () => [scopeName],
   getTabLength: () => 2,
   getSoftTabs: () => true,
+  captureSelectionState: () => () => true,
   isDestroyed: () => false,
 });
 

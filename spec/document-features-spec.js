@@ -17,6 +17,7 @@ const makeEditor = () => {
     getCursorBufferPosition: () => ({ row: 0, column: 2 }),
     getCursorBufferPositions: () => [{ row: 0, column: 2 }],
     getSelectedBufferRanges: () => [{ start: { row: 0, column: 1 }, end: { row: 0, column: 3 } }],
+    captureSelectionState: () => () => true,
     setSelectedBufferRanges: jasmine.createSpy("setSelectedBufferRanges"),
     foldBufferRange: jasmine.createSpy("foldBufferRange"),
   };
@@ -393,6 +394,45 @@ describe("DocumentFeatures", () => {
       [C.rangeFromLsp(lspRange(0, 1, 3)), C.rangeFromLsp(lspRange(2, 4, 6))],
       { autoscroll: true },
     );
+  });
+
+  it("discards selection expansions when the same ranges are reordered", async () => {
+    const activeEditor = lumine.workspace.buildTextEditor();
+    const first = [
+      [0, 0],
+      [0, 2],
+    ];
+    const second = [
+      [0, 4],
+      [0, 6],
+    ];
+    const requested = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    const session = makeSession((_method, params) => {
+      requested.resolve(params.positions);
+      return response.promise;
+    });
+    features = new DocumentFeatures(makeManager(session));
+    activeEditor.setText("abcdefg");
+    activeEditor.setSelectedBufferRanges([first, second], { autoscroll: false });
+
+    try {
+      const pending = features.expandSelectionRanges(activeEditor);
+      expect(await Promise.race([requested.promise, pending.then(() => null)])).toEqual([
+        { line: 0, character: 2 },
+        { line: 0, character: 6 },
+      ]);
+      activeEditor.setSelectedBufferRanges([second, first], { autoscroll: false });
+      response.resolve([{ range: lspRange(0, 0, 3) }, { range: lspRange(0, 4, 7) }]);
+      expect(await pending).toBe(false);
+      expect(activeEditor.getSelectedBufferRanges().map((range) => range.serialize())).toEqual([
+        second,
+        first,
+      ]);
+    } finally {
+      response.resolve();
+      activeEditor.destroy();
+    }
   });
 
   it("offers color presentations in a select list and applies the chosen edits", async () => {

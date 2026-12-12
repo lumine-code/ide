@@ -1,5 +1,5 @@
 const path = require("path");
-const { TextBuffer } = require("lumine");
+const { Range, TextBuffer } = require("lumine");
 const CodeFormatProvider = require("../lib/code-format-provider");
 const ReferencesProvider = require("../lib/references-provider");
 const RefactorProvider = require("../lib/refactor-provider");
@@ -15,6 +15,7 @@ const stubEditor = (lines = ["const value = 1;"]) => ({
   getTabLength: () => 2,
   getSoftTabs: () => true,
   getText: () => lines.join("\n"),
+  captureSelectionState: () => () => true,
   getBuffer: () => ({
     lineLengthForRow: (row) => lines[row]?.length,
     getTextInRange: ([[row, start], [, end]]) => lines[row].slice(start, end),
@@ -76,10 +77,24 @@ const lspRange = (row, start, end) => ({
 });
 
 describe("CodeFormatProvider", () => {
+  const initialRange = new Range([0, 0], [0, 5]);
+  const otherRange = new Range([0, 7], [0, 11]);
+  let selectionEditor;
+
+  function buildSelectionEditor() {
+    selectionEditor = lumine.workspace.buildTextEditor();
+    selectionEditor.setText("const value = 1;");
+    selectionEditor.setSelectedBufferRange(initialRange, { autoscroll: false });
+    return selectionEditor;
+  }
+
+  afterEach(() => {
+    selectionEditor?.destroy();
+    selectionEditor = null;
+  });
+
   it("cancels a range invocation whose selection changes while projection preparation is pending", async () => {
-    const { Range } = require("lumine");
-    let selections = [new Range([0, 0], [0, 5])];
-    const editor = { ...stubEditor(), getSelectedBufferRanges: () => selections };
+    const editor = buildSelectionEditor();
     let started, finish;
     const preparing = new Promise((resolve) => {
       started = resolve;
@@ -98,25 +113,25 @@ describe("CodeFormatProvider", () => {
       documents: new Map(),
     };
     const provider = new CodeFormatProvider(managerWith(session));
-    const result = provider.formatRange(editor, selections[0]);
+    const result = provider.formatRange(editor, initialRange);
     await preparing;
-    selections = [new Range([0, 7], [0, 11])];
+    editor.setSelectedBufferRange(otherRange, { autoscroll: false });
     finish({ isCurrent: () => true });
     expect(await result).toBeNull();
     expect(format).not.toHaveBeenCalled();
     expect(session.documents.size).toBe(0);
   });
-  it("preserves an unchanged range invocation and exposes its guard to an adapter queue", async () => {
-    const { Range } = require("lumine");
-    let selections = [new Range([0, 0], [0, 5])];
-    const editor = { ...stubEditor(), getSelectedBufferRanges: () => selections };
+  it("keeps a formatting invocation current when the same range is reversed", async () => {
+    const editor = buildSelectionEditor();
     let observed;
     const format = jasmine
       .createSpy("projected formatter")
       .and.callFake(async (_editor, _projection, context) => {
         observed = context.isInvocationCurrent;
+        editor.setSelectedBufferRange(initialRange, { reversed: true, autoscroll: false });
+        expect(editor.getLastSelection().isReversed()).toBe(true);
         expect(observed()).toBe(true);
-        return [{ oldRange: selections[0], newText: "value" }];
+        return [{ oldRange: initialRange, newText: "value" }];
       });
     const session = {
       ...sessionWith(() => []),
@@ -125,15 +140,13 @@ describe("CodeFormatProvider", () => {
       documents: new Map(),
     };
     const provider = new CodeFormatProvider(managerWith(session));
-    expect((await provider.formatRange(editor, selections[0])).length).toBe(1);
+    expect((await provider.formatRange(editor, initialRange)).length).toBe(1);
     expect(format).toHaveBeenCalledTimes(1);
-    selections = [new Range([0, 7], [0, 11])];
+    editor.setSelectedBufferRange(otherRange, { autoscroll: false });
     expect(observed()).toBe(false);
   });
   it("refuses source edits when a selection changes during the adapter's formatting wait", async () => {
-    const { Range } = require("lumine");
-    let selections = [new Range([0, 0], [0, 5])];
-    const editor = { ...stubEditor(), getSelectedBufferRanges: () => selections };
+    const editor = buildSelectionEditor();
     let started, finish;
     const formatting = new Promise((resolve) => {
       started = resolve;
@@ -153,10 +166,10 @@ describe("CodeFormatProvider", () => {
       },
     };
     const provider = new CodeFormatProvider(managerWith(session));
-    const result = provider.formatRange(editor, selections[0]);
+    const result = provider.formatRange(editor, initialRange);
     await formatting;
-    selections = [new Range([0, 7], [0, 11])];
-    finish([{ oldRange: new Range([0, 0], [0, 5]), newText: "value" }]);
+    editor.setSelectedBufferRange(otherRange, { autoscroll: false });
+    finish([{ oldRange: initialRange, newText: "value" }]);
     expect(await result).toBeNull();
   });
   it("maps formatting edits and editor options", async () => {
