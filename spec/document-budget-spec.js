@@ -111,6 +111,78 @@ describe("language-server document allocation budgets", () => {
     expect(editor.getGrammar()).toBe(grammar);
   });
 
+  it("checks a shared budget once and keeps watching after the original view closes", () => {
+    const original = lumine.workspace.buildTextEditor();
+    original.setText("source");
+    const split = original.copy();
+    const buffer = original.getBuffer();
+    const subscribe = spyOn(buffer, "onDidChangeText").and.callThrough();
+    manager.watchEditor(original);
+    manager.watchEditor(split);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    const dispose = spyOn(subscribe.calls.mostRecent().returnValue, "dispose").and.callThrough();
+    const refresh = spyOn(manager, "refreshDocumentAvailability").and.callThrough();
+    spyOn(manager, "reattachEditor").and.resolveTo();
+    const withinBudget = spyOn(buffer, "canMaterializeText").and.returnValue(true);
+    const availability = jasmine.createSpy("availability");
+    const edge = manager.onDidChangeDocumentAvailability(availability);
+    // Keep the emitter alive so only the manager can release its subscription.
+    buffer.retain();
+    try {
+      split.setText("ordinary edit");
+      expect(refresh).not.toHaveBeenCalled();
+      expect(availability).not.toHaveBeenCalled();
+
+      withinBudget.and.returnValue(false);
+      split.setText("outside budget");
+      expect(refresh.calls.allArgs()).toEqual([[original], [split]]);
+      expect(
+        availability.calls.allArgs().map(([event]) => [event.editor, event.available]),
+      ).toEqual([
+        [original, false],
+        [split, false],
+      ]);
+      original.destroy();
+      expect(dispose).not.toHaveBeenCalled();
+      refresh.calls.reset();
+      availability.calls.reset();
+
+      withinBudget.and.returnValue(true);
+      split.setText("back within budget");
+      expect(refresh).toHaveBeenCalledOnceWith(split);
+      expect(availability).toHaveBeenCalledTimes(1);
+      expect(availability.calls.first().args[0].editor).toBe(split);
+      expect(availability.calls.first().args[0].available).toBeTrue();
+      split.destroy();
+      expect(buffer.isDestroyed()).toBeFalse();
+      expect(dispose).toHaveBeenCalledTimes(1);
+    } finally {
+      edge.dispose();
+      original.destroy();
+      split.destroy();
+      buffer.release();
+    }
+  });
+
+  it("routes an exclusive diagnostic once through a surviving attached editor", () => {
+    const split = editor.copy();
+    session.adapter.exclusiveGroup = "test-group";
+    session.documents.set(uri, { editor, editors: new Map([[split]]) });
+    const select = spyOn(manager, "adapterSelected").and.returnValue(true);
+    const resolve = spyOn(manager, "editorForDiagnosticUri").and.callThrough();
+    try {
+      editor.destroy();
+      expect(manager.publishDiagnostics(session, { uri, diagnostics: [] })).toBe(true);
+      expect(resolve).toHaveBeenCalledOnceWith(session, uri);
+      expect(select).toHaveBeenCalledOnceWith(session.adapter, split);
+      split.destroy();
+      expect(manager.publishDiagnostics(session, { uri, diagnostics: [] })).toBe(false);
+    } finally {
+      session.documents.delete(uri);
+      split.destroy();
+    }
+  });
+
   it("does not read old changes or full-sync text after a document becomes unavailable", async () => {
     session.capabilities.textDocumentSync = 1;
     await documents.openEditor(editor);

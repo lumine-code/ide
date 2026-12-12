@@ -1,5 +1,5 @@
 const path = require("path");
-const { Emitter, TextBuffer } = require("lumine");
+const { CompositeDisposable, Emitter, TextBuffer } = require("lumine");
 const ProjectDiagnostics = require("../lib/project-diagnostics");
 const C = require("../lib/converters");
 
@@ -43,9 +43,6 @@ describe("manual project diagnostics", () => {
       getPath: () => filePath,
       getGrammar: () => grammar,
       isDestroyed: () => false,
-      onDidDestroy: (fn) => emitter.on("editor-destroyed", fn),
-      onDidChangePath: (fn) => emitter.on("editor-path", fn),
-      onDidChangeGrammar: (fn) => emitter.on("editor-grammar", fn),
     };
     const adapter = { id: "ide-scan" };
     session = {
@@ -67,11 +64,17 @@ describe("manual project diagnostics", () => {
       onDidChangeCapabilities: (fn) => emitter.on("capabilities", fn),
       onDidChangeNotebook: (fn) => emitter.on("notebook", fn),
     };
-    spyOn(lumine.workspace, "observeTextEditors").and.callFake((fn) => {
-      fn(editor);
-      return emitter.on("editor-added", fn);
+    spyOn(lumine.workspace, "observeTextEditorBuffers").and.callFake((fn) => {
+      const buffer = {
+        onDidChangePath: (callback) => emitter.on("editor-path", callback),
+        onDidChangeLanguageMode: (callback) => emitter.on("editor-grammar", callback),
+      };
+      const registration = fn(buffer, () => editor);
+      return new CompositeDisposable(
+        registration,
+        emitter.on("editor-destroyed", () => registration.dispose()),
+      );
     });
-    spyOn(lumine.workspace, "getTextEditors").and.returnValue([editor]);
     delegate = { setAllMessages: jasmine.createSpy("setAllMessages") };
     coordinator = new ProjectDiagnostics(manager, "ide-scan", delegate);
   });
@@ -104,8 +107,24 @@ describe("manual project diagnostics", () => {
   it("yields only the reported document, including a clean server result", async () => {
     const other = message(path.resolve("scan-project", "closed.py"));
     coordinator.setAllMessages([message(filePath), other]);
+    const getGrammar = spyOn(editor, "getGrammar").and.callThrough();
     await publish();
+    expect(getGrammar).not.toHaveBeenCalled();
     expect(delegate.setAllMessages.calls.mostRecent().args).toEqual([[other], undefined]);
+  });
+
+  it("keeps a report authoritative while an attached split survives its original editor", async () => {
+    const findings = [message(filePath)];
+    const original = editor;
+    const split = { ...original };
+    session.documents.get(C.uriKey(uri)).editors = new Map([[original], [split]]);
+    await publish();
+    original.isDestroyed = () => true;
+    editor = split;
+    manager.editorForDiagnosticUri = jasmine.createSpy().and.returnValue(split);
+    coordinator.setAllMessages(findings);
+    expect(manager.editorForDiagnosticUri).toHaveBeenCalledOnceWith(session, uri);
+    expect(delegate.setAllMessages.calls.mostRecent().args[0]).toEqual([]);
   });
 
   it("uses already published reports when a scan finishes later", async () => {
