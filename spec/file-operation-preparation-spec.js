@@ -90,6 +90,12 @@ describe("Staged file operation preparations", () => {
 
   it("stages raw edits without opening targets or preflighting until commit", async () => {
     const target = file("closed.test");
+    const notebookPath = path.join(directory, "virtual.ipynb");
+    manager.workspaceDocuments.bindUri({
+      uri: C.cellUri(notebookPath, "cell"),
+      cellId: "cell",
+      record: { filePath: notebookPath, cellIndexOf: () => 0 },
+    });
     sessionFor(async () => editFor(target));
     const preflight = spyOn(manager.workspaceEdits, "preflightWorkspaceEdit").and.callThrough();
     const workspaceOpen = spyOn(lumine.workspace, "open").and.callThrough();
@@ -116,9 +122,16 @@ describe("Staged file operation preparations", () => {
     expect(second.getText()).toBe("original\n");
     const apply = spyOn(manager.workspaceEdits, "applyWorkspaceEdits").and.callThrough();
 
-    const committed = stage.commit();
+    let reentered;
+    const committed = stage.commit({
+      isCurrent: () => {
+        reentered ??= stage.commit();
+        return true;
+      },
+    });
     expect(stage.commit()).toBe(committed);
     expect(await committed).toBe(true);
+    expect(reentered).toBe(committed);
     expect(first.getText()).toBe("prepared\n");
     expect(second.getText()).toBe("prepared\n");
     expect(apply.calls.count()).toBe(1);

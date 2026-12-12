@@ -85,6 +85,47 @@ describe("Cooperative diagnostic presentation", () => {
     expect(delegate.setMessages.calls.count()).toBe(1);
     expect(delegate.setMessagesAsync).not.toHaveBeenCalled();
   });
+
+  it("uses one path-index lookup for a live file and skips case aliases", () => {
+    entry.diagnostics = diagnostics(2);
+    const filePath = editor.getPath();
+    const alias = {
+      isDestroyed: () => false,
+      getPath: () => path.join(path.dirname(filePath), "Cooperative-diagnostics.py"),
+    };
+    bridge.editorForUri = runtime.editorForUri;
+    const lookup = spyOn(lumine.workspace, "getTextEditorsForPath").and.returnValue([
+      alias,
+      editor,
+    ]);
+    const scan = spyOn(lumine.workspace, "getTextEditors").and.throwError("all editor scan");
+    const enabled = spyOn(manager, "featureEnabled").and.returnValue(true);
+
+    runtime.publish.call(bridge, entry);
+
+    expect(delegate.setMessages).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenCalledOnceWith(filePath);
+    expect(enabled).toHaveBeenCalledOnceWith(session.adapter, "diagnostics", editor);
+    expect(scan).not.toHaveBeenCalled();
+  });
+
+  it("anchors an attached report to its synchronized buffer and keeps the file key", () => {
+    entry.diagnostics = diagnostics(1);
+    const buffer = editor.getBuffer();
+    const document = { editor };
+    session.documents = new Map([[C.uriKey(uri), document]]);
+    manager.diagnosticSources = new WeakMap([[entry, { document, buffer }]]);
+    manager.editorForDiagnosticUri = jasmine.createSpy().and.returnValue(editor);
+    const lookup = spyOn(bridge, "editorForUri").and.throwError("path lookup for attached source");
+
+    runtime.publish.call(bridge, entry);
+
+    expect(lookup).not.toHaveBeenCalled();
+    const [filePath, messages] = delegate.setMessages.calls.mostRecent().args;
+    expect(filePath).toBe(editor.getPath());
+    expect(messages[0].location.file).toBe(C.uriKey(uri));
+    expect(messages[0].location.buffer).toBe(buffer);
+  });
   it("supports registry implementations exposing only the synchronous service", async () => {
     delete delegate.setMessagesAsync;
     entry.omittedCount = 90;
@@ -194,7 +235,8 @@ describe("Cooperative diagnostic presentation", () => {
   it("allows a split view to retain the same buffer after the original view closes", async () => {
     const copy = editor.copy();
     const buffer = copy.getBuffer();
-    bridge.editorForUri = () => (editor.isDestroyed() ? copy : editor);
+    const pathLookup = spyOn(bridge, "editorForUri").and.callThrough();
+    const bufferLookup = spyOn(lumine.workspace, "getTextEditorsForBuffer").and.returnValue([copy]);
     const result = pauseConversion();
     editor.destroy();
     expect(buffer.isDestroyed()).toBe(false);
@@ -202,8 +244,31 @@ describe("Cooperative diagnostic presentation", () => {
     try {
       await result;
       expect(delegate.setMessagesAsync.calls.count()).toBe(1);
+      expect(pathLookup).toHaveBeenCalledTimes(1);
+      expect(bufferLookup).toHaveBeenCalledOnceWith(buffer);
     } finally {
       copy.destroy();
+    }
+  });
+
+  it("retires an asynchronous report when another buffer becomes the synchronized alias", async () => {
+    const alias = new TextEditor({ text: "distinct source\n" });
+    alias.getBuffer().setPath(editor.getPath());
+    const document = { editor };
+    session.documents = new Map([[C.uriKey(uri), document]]);
+    manager.diagnosticSources = new WeakMap([[entry, { document, buffer: editor.getBuffer() }]]);
+    manager.editorForDiagnosticUri = jasmine.createSpy().and.returnValue(editor);
+    const result = pauseConversion();
+    document.editor = alias;
+    finishConversion(Messages.toLinterMessages(uri, entry.diagnostics));
+    try {
+      await result;
+      expect(manager.editorForDiagnosticUri).toHaveBeenCalledOnceWith(session, uri);
+      expect(delegate.setMessagesAsync).not.toHaveBeenCalled();
+      expect(delegate.setMessages).not.toHaveBeenCalled();
+      expect(bridge.pending.size).toBe(0);
+    } finally {
+      alias.destroy();
     }
   });
 });

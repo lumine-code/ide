@@ -115,27 +115,68 @@ describe("Workspace edit target lifetimes", () => {
     });
   }
 
-  it("refuses an unversioned target retargeted while confirmation is open", async () => {
-    const { editor, uri } = await openTarget();
-    const newPath = path.join(tempDir, "different.js");
-    const mutate = spyOn(editor, "setTextInBufferRange").and.callThrough();
-    spyOn(lumine.window, "confirm").and.callFake(async () => {
-      editor.getBuffer().setPath(newPath);
-      return 0;
-    });
+  for (const restore of [false, true]) {
+    it(`refuses an unversioned target retargeted${restore ? " and restored" : ""} while confirmation is open`, async () => {
+      const { editor, uri, filePath } = await openTarget();
+      const newPath = path.join(tempDir, "different.js");
+      const mutate = spyOn(editor, "setTextInBufferRange").and.callThrough();
+      spyOn(lumine.window, "confirm").and.callFake(async () => {
+        const buffer = editor.getBuffer();
+        buffer.setPath(newPath);
+        if (restore) buffer.setPath(filePath);
+        return 0;
+      });
 
-    const result = await manager.applyWorkspaceEditDetailed({
-      documentChanges: [textChange(uri), deleteChange()],
-    });
+      const result = await manager.applyWorkspaceEditDetailed({
+        documentChanges: [textChange(uri), deleteChange()],
+      });
 
-    expect(result.applied).toBe(false);
-    expect(result.failedChange).withContext(JSON.stringify(result)).toBe(0);
-    expect(editor.getPath()).toBe(newPath);
-    expect(editor.getText()).toBe("original\n");
-    expect(mutate).not.toHaveBeenCalled();
-    expect(filePlan.executeNext).not.toHaveBeenCalled();
-    expect(filePlan.dispose).toHaveBeenCalled();
-  });
+      expect(result.applied).toBe(false);
+      expect(result.failedChange).withContext(JSON.stringify(result)).toBe(0);
+      expect(editor.getPath()).toBe(restore ? filePath : newPath);
+      expect(editor.getText()).toBe("original\n");
+      expect(mutate).not.toHaveBeenCalled();
+      expect(filePlan.executeNext).not.toHaveBeenCalled();
+      expect(filePlan.dispose).toHaveBeenCalled();
+    });
+  }
+
+  for (const roundTrip of [false, true]) {
+    const description = roundTrip
+      ? "refuses text edits after an unrelated path round trip during a rename"
+      : "applies text edits after a single planned rename";
+    it(description, async () => {
+      const { editor, filePath, uri } = await openTarget();
+      const destination = path.join(tempDir, "renamed.js");
+      const destinationUri = C.pathToUri(destination);
+      spyOn(lumine.window, "confirm").and.resolveTo(0);
+      spyOn(manager.fileOperations, "executeStep").and.callFake(async (_plan, _step, options) => {
+        options.beforeMutation();
+        const buffer = editor.getBuffer();
+        if (roundTrip) {
+          buffer.setPath(path.join(tempDir, "elsewhere.js"));
+          buffer.setPath(filePath);
+        }
+        buffer.setPath(destination);
+        return {
+          status: "applied",
+          effects: [{ kind: "rename", oldPath: filePath, newPath: destination }],
+        };
+      });
+
+      const result = await manager.applyWorkspaceEditDetailed({
+        documentChanges: [
+          { kind: "rename", oldUri: uri, newUri: destinationUri },
+          textChange(destinationUri),
+        ],
+      });
+
+      expect(result.applied).withContext(JSON.stringify(result)).toBe(!roundTrip);
+      if (roundTrip) expect(result.failedChange).toBe(1);
+      expect(editor.getPath()).toBe(destination);
+      expect(editor.getText()).toBe(roundTrip ? "original\n" : "server\n");
+    });
+  }
 
   it("refuses an unversioned target destroyed while confirmation is open", async () => {
     const { editor, uri } = await openTarget();
@@ -177,26 +218,106 @@ describe("Workspace edit target lifetimes", () => {
     });
   }
 
-  it("advances its own snapshot between sequential unversioned text batches", async () => {
-    const { editor, uri } = await openTarget();
+  it("advances a shared snapshot across text batches without enumerating the workspace", async () => {
+    const { editor, uri, document, session } = await openTarget();
+    const split = editor.copy();
+    editors.push(split);
+    lumine.workspace.getActivePane().splitRight({ items: [split] });
+    expect(split.getBuffer()).toBe(editor.getBuffer());
+    document.editor = split;
+    const scan = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
 
-    const result = await manager.applyWorkspaceEditDetailed({
-      documentChanges: [
-        textChange(uri),
-        {
-          textDocument: { uri, version: null },
-          edits: [
-            {
-              range: { start: { line: 0, character: 0 }, end: { line: 0, character: 6 } },
-              newText: "finished",
-            },
-          ],
-        },
-      ],
-    });
+    const result = await manager.applyWorkspaceEditDetailed(
+      {
+        documentChanges: [
+          textChange(uri),
+          {
+            textDocument: { uri, version: null },
+            edits: [
+              {
+                range: { start: { line: 0, character: 0 }, end: { line: 0, character: 6 } },
+                newText: "finished",
+              },
+            ],
+          },
+        ],
+      },
+      undefined,
+      session,
+    );
 
     expect(result.applied).toBe(true);
     expect(editor.getText()).toBe("finished\n");
+    expect(split.getText()).toBe("finished\n");
+    expect(scan).not.toHaveBeenCalled();
+  });
+
+  it("refuses an edit when restoring server text retargets the source editor", async () => {
+    const { editor, uri, session } = await openTarget();
+    const destination = path.join(tempDir, "retargeted.js");
+    session.restoreDocumentText = (text) => {
+      editor.getBuffer().setPath(destination);
+      return text;
+    };
+
+    const result = await manager.applyWorkspaceEditDetailed(
+      { documentChanges: [textChange(uri)] },
+      undefined,
+      session,
+    );
+
+    expect(result.applied).toBe(false);
+    expect(result.failedChange).toBe(0);
+    expect(editor.getPath()).toBe(destination);
+    expect(editor.getText()).toBe("original\n");
+  });
+
+  it("deduplicates equivalent file-operation edits from multiple servers", async () => {
+    const { editor, uri } = await openTarget();
+    const proposal = (range) => ({ edit: { changes: { [uri]: [{ range, newText: "prefix " }] } } });
+    const start = { line: 0, character: 0 };
+    const end = { character: 0, line: 0 };
+
+    const applied = await manager.workspaceEdits.applyWorkspaceEdits([
+      proposal({ start, end: start }),
+      proposal({ start: end, end }),
+    ]);
+
+    expect(applied).toBe(true);
+    expect(editor.getText()).toBe("prefix original\n");
+  });
+
+  it("rejects a rebound unmounted notebook cell before asking for the replacement editor", async () => {
+    const notebookPath = path.join(tempDir, "virtual.ipynb");
+    const uri = C.cellUri(notebookPath, "cell");
+    const ensure = jasmine.createSpy("materialize replacement cell");
+    const record = { filePath: notebookPath, cellIndexOf: () => 0 };
+    manager.workspaceDocuments.bindUri({ uri, cellId: "cell", record });
+    const entered = deferred();
+    const prepared = deferred();
+    manager.setFileOperationsExecutor({
+      prepare: () => {
+        entered.resolve();
+        return prepared.promise;
+      },
+    });
+
+    const applying = manager.applyWorkspaceEditDetailed({
+      documentChanges: [textChange(uri), deleteChange()],
+    });
+    await entered.promise;
+    manager.workspaceDocuments.bindUri({
+      uri,
+      cellId: "cell",
+      record: { ...record, ensureEditorForCell: ensure },
+    });
+    prepared.resolve({ status: "ready", plan: filePlan });
+
+    const result = await applying;
+    expect(result.applied).toBe(false);
+    expect(result.failedChange).toBe(0);
+    expect(ensure).not.toHaveBeenCalled();
+    expect(filePlan.executeNext).not.toHaveBeenCalled();
   });
 
   for (const replace of [false, true]) {

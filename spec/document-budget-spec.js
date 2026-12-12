@@ -1,4 +1,6 @@
 const { MAX_STRING_LENGTH } = require("node:buffer").constants;
+const path = require("node:path");
+const C = require("../lib/converters");
 const LanguageServerManager = require("../lib/language-server-manager");
 const SessionDocuments = require("../lib/session-documents");
 const CompletionProvider = require("../lib/completion-provider");
@@ -180,6 +182,83 @@ describe("language-server document allocation budgets", () => {
     } finally {
       session.documents.delete(uri);
       split.destroy();
+    }
+  });
+
+  it("looks up file candidates without scanning unrelated editors or folding protocol case", () => {
+    const filePath = path.resolve("document-budget", "source.js");
+    const alias = { getPath: () => path.resolve("document-budget", "Source.js") };
+    const target = { getPath: () => filePath };
+    const lookup = spyOn(lumine.workspace, "getTextEditorsForPath").and.returnValue([
+      alias,
+      target,
+    ]);
+    const scan = spyOn(lumine.workspace, "getTextEditors").and.throwError("all editor scan");
+
+    expect(manager.editorForDiagnosticUri(session, C.pathToUri(filePath))).toBe(target);
+    expect(lookup).toHaveBeenCalledOnceWith(filePath);
+    expect(scan).not.toHaveBeenCalled();
+  });
+
+  it("resolves untitled identities and ignores unrouted URIs without querying the file index", () => {
+    const untitledUri = manager.workspaceDocuments.uriForEditor(editor);
+    const fileLookup = spyOn(lumine.workspace, "getTextEditorsForPath");
+    const scan = spyOn(lumine.workspace, "getTextEditors").and.throwError("all editor scan");
+
+    expect(manager.editorForDiagnosticUri(session, untitledUri)).toBe(editor);
+    expect(manager.editorForDiagnosticUri(session, "unrouted:document")).toBeUndefined();
+    expect(fileLookup).not.toHaveBeenCalled();
+    expect(scan).not.toHaveBeenCalled();
+  });
+
+  it("retires every report of the old buffer at alias handoff and the new report at final close", async () => {
+    const folder = path.resolve("document-budget");
+    const originalUri = C.pathToUri(path.join(folder, "source.js"));
+    const aliasUri = C.pathToUri(path.join(folder, "Source.js"));
+    const workspaceUri = C.pathToUri(path.join(folder, "other.js"));
+    const alias = lumine.workspace.buildTextEditor();
+    alias.setText("distinct alias source");
+    manager.uriForEditor.and.callFake((candidate) =>
+      candidate === alias ? aliasUri : originalUri,
+    );
+    documents.items.caseSensitiveFileNames = false;
+    const reports = [];
+    const subscription = manager.onDidPublishDiagnostics((entry) => reports.push(entry));
+    const finding = { message: "diagnostic" };
+    const publish = (uri) => manager.publishDiagnostics(session, { uri, diagnostics: [finding] });
+    try {
+      await documents.openEditor(editor);
+      expect(publish(originalUri)).toBe(true);
+      expect(publish(aliasUri)).toBe(true);
+      expect(publish(workspaceUri)).toBe(true);
+      const byUri = manager.diagnostics.get(session);
+      expect(manager.diagnosticSources.get(byUri.get(C.uriKey(aliasUri))).buffer).toBe(
+        editor.getBuffer(),
+      );
+
+      reports.length = 0;
+      await documents.openEditor(alias);
+      expect(reports.map(({ uri, diagnostics }) => [uri, diagnostics])).toEqual([
+        [originalUri, []],
+        [aliasUri, []],
+      ]);
+      expect(byUri.has(C.uriKey(workspaceUri))).toBe(true);
+      expect(publish(aliasUri)).toBe(true);
+      expect(manager.diagnosticSources.get(byUri.get(C.uriKey(aliasUri))).buffer).toBe(
+        alias.getBuffer(),
+      );
+
+      reports.length = 0;
+      editor.destroy();
+      expect(reports).toEqual([]);
+      alias.destroy();
+      expect(reports.map(({ uri, diagnostics }) => [uri, diagnostics])).toEqual([[aliasUri, []]]);
+      expect(byUri.has(C.uriKey(aliasUri))).toBe(false);
+      expect(byUri.has(C.uriKey(workspaceUri))).toBe(true);
+      expect(messages("textDocument/didClose").length).toBe(1);
+    } finally {
+      subscription.dispose();
+      alias.destroy();
     }
   });
 

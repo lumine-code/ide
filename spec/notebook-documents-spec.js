@@ -1207,6 +1207,48 @@ describe("NotebookDocuments against a fake server", () => {
     expect(grounding).toBeDefined();
   });
 
+  it("keeps accepting cell diagnostics after the mounted editor is retired", async () => {
+    registerFakeAdapter({ capabilities: { notebookDocumentSync: RUFF_SYNC } });
+    const active = {
+      id: "first",
+      kind: "code",
+      scopeName: "text.plain",
+      editor: buildCellEditor("a\n"),
+    };
+    const stored = { id: "second", kind: "code", scopeName: "text.plain", text: "b\n" };
+    const editor = buildCellEditor(stored.text);
+    const bridge = notebooks.open({
+      filePath: notebookPath,
+      cells: [active, { ...stored, editor }],
+    });
+    await bridge.attached;
+    const session = theSession();
+    const uri = bridge.uriForCell(stored.id);
+    const document = session.documents.get(C.uriKey(uri));
+    expect(document.editor).toBe(editor);
+
+    await bridge.updateCells([active, stored]);
+    editor.destroy();
+    expect(manager.workspaceDocuments.resolveUri(uri).editor).toBeNull();
+    expect(document.editor).toBeNull();
+    const diagnostic = {
+      message: "stored cell",
+      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+    };
+    expect(
+      manager.publishDiagnostics(session, {
+        uri,
+        version: document.version,
+        diagnostics: [diagnostic],
+      }),
+    ).toBeTrue();
+    expect(manager.diagnosticsFor(session, uri)).toEqual([diagnostic]);
+
+    const replacement = buildCellEditor(stored.text);
+    await bridge.updateCells([active, { ...stored, editor: replacement }]);
+    expect(document.editor).toBe(replacement);
+  });
+
   it("clears an editor-less cell's routing entry when the cell goes", async () => {
     registerFakeAdapter({ capabilities: { notebookDocumentSync: RUFF_SYNC } });
     const a = buildCellEditor("a\n");

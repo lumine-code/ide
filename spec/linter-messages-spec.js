@@ -1,8 +1,32 @@
 const path = require("path");
 const C = require("../lib/converters");
-const { toLinterMessages, toNotebookLinterMessages } = require("../lib/linter-messages");
+const {
+  toLinterMessages,
+  toLinterMessagesAsync,
+  toNotebookLinterMessages,
+} = require("../lib/linter-messages");
 
 describe("LSP diagnostics linter mapping", () => {
+  it("maps the same owned buffer in synchronous and cooperative file reports", async () => {
+    const file = path.resolve("project", "source.js");
+    const uri = C.pathToUri(file);
+    const diagnostics = [
+      {
+        message: "finding",
+        range: { start: { line: 1, character: 2 }, end: { line: 1, character: 3 } },
+      },
+    ];
+    const buffer = {};
+    const synchronous = toLinterMessages(uri, diagnostics, { buffer });
+    const cooperative = await toLinterMessagesAsync(uri, diagnostics, { buffer });
+
+    expect(synchronous.filePath).toBe(file);
+    expect(synchronous.messages[0].location.buffer).toBe(buffer);
+    expect(cooperative).toEqual(synchronous);
+    expect(cooperative.messages[0].location.buffer).toBe(buffer);
+    expect(toLinterMessages(uri, diagnostics).messages[0].location.buffer).toBeUndefined();
+  });
+
   it("maps diagnostics to linter.registry messages", () => {
     const filePath = path.resolve("project", "main.ts");
     const result = toLinterMessages(C.pathToUri(filePath), [

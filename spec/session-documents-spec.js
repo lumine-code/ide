@@ -360,6 +360,114 @@ describe("session document ownership", () => {
     expect(readSplit).not.toHaveBeenCalled();
   });
 
+  function diagnosticSession() {
+    const manager = new LanguageServerManager();
+    spyOn(manager, "uriForEditor").and.returnValue(uri);
+    const adapter = { id: "fixture:diagnostics", caseSensitiveFileNames: false };
+    manager.adapters.set(adapter.id, adapter);
+    const owner = new ServerSession(manager, adapter, "", {});
+    owner.state = "running";
+    owner.connection = session.connection;
+    owner.capabilities = { textDocumentSync: 2, diagnosticProvider: true };
+    spyOn(owner, "scheduleDiagnostics");
+    return owner;
+  }
+
+  function disposeDiagnosticSession(owner) {
+    owner.disposeDiagnosticPullState();
+    owner.documentSync.dispose();
+    owner.manager.emitter.dispose();
+  }
+
+  const finding = {
+    message: "finding",
+    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+  };
+
+  it("pulls fresh diagnostics for an equal-text alias while retaining split and workspace IDs", async () => {
+    const alias = buildEditor();
+    const split = alias.copy();
+    editors.push(split);
+    const owner = diagnosticSession();
+    const { manager } = owner;
+    const stale = deferred();
+    const request = spyOn(owner, "request").and.callFake(
+      async (_method, { previousResultId }, { editor: source }) => {
+        if (source === editor && previousResultId) return stale.promise;
+        if (previousResultId) return { kind: "unchanged", resultId: previousResultId };
+        const resultId = source === editor ? "original" : "replacement";
+        return { kind: "full", resultId, items: [finding] };
+      },
+    );
+    const otherUri = C.pathToUri(__filename);
+    try {
+      await owner.openEditor(editor);
+      const document = owner.documents.get(uri);
+      await owner.processWorkspaceDiagnosticItems([
+        { uri: otherUri, kind: "full", resultId: "workspace", items: [finding] },
+      ]);
+      await owner.pullDiagnostics(document);
+      expect(document.diagnosticResultId).toBe("original");
+      const previous = owner.pullDiagnostics(document);
+      const { signal } = request.calls.mostRecent().args[2];
+      owner.scheduleDiagnostics.calls.reset();
+      await owner.openEditor(alias);
+      expect(signal.aborted).toBeTrue();
+      expect(owner.scheduleDiagnostics).toHaveBeenCalledOnceWith(document, 0);
+      expect(document.diagnosticResultId).toBeUndefined();
+      stale.resolve({ kind: "full", resultId: "obsolete", items: [finding] });
+      await previous;
+      expect(manager.diagnosticsFor(owner, uri)).toEqual([]);
+
+      await owner.pullDiagnostics(document);
+      expect(request.calls.mostRecent().args[1].previousResultId).toBeUndefined();
+      const entry = manager.diagnostics.get(owner).get(C.uriKey(uri));
+      expect(manager.diagnosticSources.get(entry).buffer).toBe(alias.getBuffer());
+      await owner.openEditor(split);
+      await owner.pullDiagnostics(document);
+      expect(request.calls.mostRecent().args[1].previousResultId).toBe("replacement");
+      expect(manager.diagnosticsFor(owner, uri)).toEqual([finding]);
+      expect(owner.previousWorkspaceDiagnosticResultIds("static")).toEqual([
+        { uri: otherUri, value: "workspace" },
+      ]);
+    } finally {
+      stale.resolve();
+      disposeDiagnosticSession(owner);
+    }
+  });
+
+  it("drops unpublished sources for all aliases before the next provider merges them", async () => {
+    const owner = diagnosticSession();
+    const { manager } = owner;
+    const originalUri = C.pathToUri(__filename);
+    const aliasUri = C.pathToUri(__filename.toUpperCase());
+    const alias = buildEditor();
+    manager.uriForEditor.and.callFake((source) => (source === alias ? aliasUri : originalUri));
+    const old = Array(require("../lib/prepare-diagnostics").ASYNC_THRESHOLD).fill(finding);
+    const workspace = { ...finding, message: "workspace" };
+    const fresh = { ...finding, message: "replacement" };
+    try {
+      await owner.processWorkspaceDiagnosticItems(
+        [{ uri: originalUri, kind: "full", resultId: "workspace-id", items: [workspace] }],
+        "workspace-only",
+      );
+      await owner.openEditor(editor);
+      const pushed = owner.publishPushedDiagnostics({ uri: originalUri, diagnostics: old });
+      const pulled = owner.publishDiagnosticReport(aliasUri, { kind: "full", items: old });
+      expect(owner.diagnosticPublications.size).toBe(2);
+      await owner.openEditor(alias);
+      expect(await Promise.all([pushed, pulled])).toEqual([false, false]);
+      expect(owner.diagnosticReports.has(C.uriKey(aliasUri))).toBeFalse();
+      await owner.publishDiagnosticReport(originalUri, { kind: "full", items: [fresh] });
+      expect(manager.diagnosticsFor(owner, originalUri)).toEqual([workspace, fresh]);
+      expect(owner.previousWorkspaceDiagnosticResultIds("workspace-only")).toEqual([
+        { uri: originalUri, value: "workspace-id" },
+      ]);
+    } finally {
+      disposeDiagnosticSession(owner);
+    }
+  });
+
   it("sends a full replacement when the changed alias closes after its incremental edit", async () => {
     const alias = buildEditor();
     await documents.openEditor(editor);
