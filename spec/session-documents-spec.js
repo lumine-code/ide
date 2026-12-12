@@ -1,6 +1,6 @@
 const SessionDocuments = require("../lib/session-documents");
 const C = require("../lib/converters");
-const { Range } = require("lumine");
+const { Range, TextBuffer } = require("lumine");
 const ServerSession = require("../lib/server-session");
 const LanguageServerManager = require("../lib/language-server-manager");
 
@@ -310,6 +310,215 @@ describe("session document ownership", () => {
     write.resolve();
     await Promise.all([first, second]);
     expect(messages("textDocument/didOpen").length).toBe(1);
+  });
+
+  it("keeps incremental edits and equal aliases off the full-text path", async () => {
+    const text = "alpha😀\r\n".repeat(4096);
+    editor.setText(text);
+    const alias = buildEditor();
+    alias.setText(text);
+    const split = lumine.workspace.buildTextEditor({ buffer: alias.getBuffer() });
+    editors.push(split);
+    const readOwner = spyOn(editor, "getText").and.callThrough();
+    const readAlias = spyOn(alias, "getText").and.callThrough();
+    const readSplit = spyOn(split, "getText").and.callThrough();
+
+    await documents.openEditor(editor);
+    expect(readOwner).toHaveBeenCalledTimes(1);
+    expect(messages("textDocument/didOpen")[0][1].textDocument).toEqual(
+      jasmine.objectContaining({ text, version: 1 }),
+    );
+    readOwner.calls.reset();
+    await documents.openEditor(alias);
+    await documents.openEditor(split);
+    expect(messages("textDocument/didChange")).toEqual([]);
+
+    split.getBuffer().setTextInRange(
+      [
+        [0, 0],
+        [0, 1],
+      ],
+      "A",
+    );
+    expect(messages("textDocument/didChange")).toEqual([
+      [
+        "textDocument/didChange",
+        {
+          textDocument: { uri, version: 2 },
+          contentChanges: [
+            {
+              range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+              rangeLength: 1,
+              text: "A",
+            },
+          ],
+        },
+      ],
+    ]);
+    expect(readOwner).not.toHaveBeenCalled();
+    expect(readAlias).not.toHaveBeenCalled();
+    expect(readSplit).not.toHaveBeenCalled();
+  });
+
+  it("sends a full replacement when the changed alias closes after its incremental edit", async () => {
+    const alias = buildEditor();
+    await documents.openEditor(editor);
+    await documents.openEditor(alias);
+    alias.getBuffer().setTextInRange(
+      [
+        [0, 0],
+        [0, 1],
+      ],
+      "A",
+    );
+    const previousBuffer = alias.getBuffer();
+    const read = spyOn(editor, "getText").and.callThrough();
+    alias.destroy();
+    expect(previousBuffer.isDestroyed()).toBeTrue();
+
+    await documents.waitForDocumentSync(documents.items.get(C.uriKey(uri)));
+    expect(
+      messages("textDocument/didChange").map(([, params]) => params.textDocument.version),
+    ).toEqual([2, 3]);
+    expect(messages("textDocument/didChange").at(-1)[1].contentChanges).toEqual([
+      { text: "alpha" },
+    ]);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("includes an immediate alias edit in the queued full replacement", async () => {
+    const alias = buildEditor();
+    alias.setText("new\nsource");
+    await documents.openEditor(editor);
+
+    const attaching = documents.openEditor(alias);
+    alias.setTextInBufferRange(
+      [
+        [1, 0],
+        [1, 1],
+      ],
+      "S",
+    );
+    expect(messages("textDocument/didChange")).toEqual([]);
+    await attaching;
+
+    expect(messages("textDocument/didChange")).toEqual([
+      [
+        "textDocument/didChange",
+        { textDocument: { uri, version: 3 }, contentChanges: [{ text: "new\nSource" }] },
+      ],
+    ]);
+
+    alias.setTextInBufferRange(
+      [
+        [0, 0],
+        [0, 1],
+      ],
+      "N",
+    );
+    expect(messages("textDocument/didChange").at(-1)[1]).toEqual({
+      textDocument: { uri, version: 4 },
+      contentChanges: [
+        {
+          range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+          rangeLength: 1,
+          text: "N",
+        },
+      ],
+    });
+  });
+
+  it("measures the removed UTF-16 range without materializing its text", async () => {
+    editor.setText("😀alpha");
+    await documents.openEditor(editor);
+    const readRemovedText = jasmine.createSpy("materialize removed text").and.returnValue("😀a");
+    const change = {
+      oldRange: Range.fromObject([
+        [0, 0],
+        [0, 3],
+      ]),
+      oldTextSource: TextBuffer.createTextSnapshot("😀a"),
+      get oldText() {
+        return readRemovedText();
+      },
+      newText: "A",
+    };
+    documents.changeDocument(documents.items.get(C.uriKey(uri)), { changes: [change] });
+
+    expect(messages("textDocument/didChange")[0][1].contentChanges).toEqual([
+      {
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } },
+        rangeLength: 3,
+        text: "A",
+      },
+    ]);
+    expect(readRemovedText).not.toHaveBeenCalled();
+  });
+
+  it("keeps an alias edit behind a full replacement already being written", async () => {
+    const alias = buildEditor();
+    alias.setText("new\nsource");
+    await documents.openEditor(editor);
+    const writing = deferred();
+    const written = deferred();
+    session.connection.notify.and.callFake((method, params) => {
+      if (method === "textDocument/didChange" && params.textDocument.version === 2) {
+        writing.resolve();
+        return written.promise;
+      }
+    });
+
+    const attaching = documents.openEditor(alias);
+    await writing.promise;
+    try {
+      alias.setTextInBufferRange(
+        [
+          [1, 0],
+          [1, 1],
+        ],
+        "S",
+      );
+      expect(
+        messages("textDocument/didChange").map(([, params]) => params.textDocument.version),
+      ).toEqual([2]);
+    } finally {
+      written.resolve();
+      await attaching;
+    }
+
+    expect(messages("textDocument/didChange")).toEqual([
+      [
+        "textDocument/didChange",
+        { textDocument: { uri, version: 2 }, contentChanges: [{ text: "new\nsource" }] },
+      ],
+      [
+        "textDocument/didChange",
+        {
+          textDocument: { uri, version: 3 },
+          contentChanges: [
+            {
+              range: { start: { line: 1, character: 0 }, end: { line: 1, character: 1 } },
+              rangeLength: 1,
+              text: "S",
+            },
+          ],
+        },
+      ],
+    ]);
+  });
+
+  it("checks a captured document without rereading text or accepting a newer version", async () => {
+    await documents.openEditor(editor);
+    const read = spyOn(editor, "getText").and.callThrough();
+    const snapshot = documents.requestDocumentSnapshots().get(C.uriKey(uri));
+    expect(snapshot.text).toBe("alpha");
+    expect(snapshot.isCurrent()).toBeTrue();
+    expect(read).toHaveBeenCalledTimes(1);
+
+    editor.setText("new text");
+    editor.setText("alpha");
+    expect(snapshot.isCurrent()).toBeFalse();
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it("captures editor-less notebook text and invalidates it when an editor arrives", () => {

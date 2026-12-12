@@ -1,4 +1,5 @@
 const path = require("path");
+const { TextBuffer } = require("lumine");
 const CodeFormatProvider = require("../lib/code-format-provider");
 const ReferencesProvider = require("../lib/references-provider");
 const RefactorProvider = require("../lib/refactor-provider");
@@ -14,7 +15,10 @@ const stubEditor = (lines = ["const value = 1;"]) => ({
   getTabLength: () => 2,
   getSoftTabs: () => true,
   getText: () => lines.join("\n"),
-  getBuffer: () => ({ lineForRow: (row) => lines[row] }),
+  getBuffer: () => ({
+    lineLengthForRow: (row) => lines[row]?.length,
+    getTextInRange: ([[row, start], [, end]]) => lines[row].slice(start, end),
+  }),
 });
 
 const C = require("../lib/converters");
@@ -424,6 +428,25 @@ describe("ReferencesProvider", () => {
       },
     ]);
   });
+  it("keeps an identifier spanning several windows without reading the full long line", async () => {
+    const padding = " ".repeat(100_000);
+    const name = `$${"part_01".repeat(150)}`;
+    const buffer = new TextBuffer({ text: `${padding}${name};${padding}` });
+    const editor = { ...stubEditor(), getBuffer: () => buffer };
+    spyOn(buffer, "lineForRow").and.throwError("Unexpected full line read");
+    const read = spyOn(buffer, "getTextInRange").and.callThrough();
+    const provider = new ReferencesProvider(managerWith(sessionWith(() => [])));
+    try {
+      const position = { row: 0, column: padding.length + 500 };
+      const result = await provider.findReferences(editor, position);
+      expect(result.symbolName).toBe(name);
+      expect(read.calls.count()).toBeGreaterThan(2);
+      expect(read.calls.allArgs().every(([[[, start], [, end]]]) => end - start <= 256)).toBeTrue();
+    } finally {
+      provider.dispose();
+      buffer.destroy();
+    }
+  });
   it("resolves null when a newer request supersedes it", async () => {
     // A session that actually honours the signal, the way the JSON-RPC
     // connection does.
@@ -717,6 +740,32 @@ describe("RefactorProvider", () => {
       const provider = new RefactorProvider(managerWith(session));
       const result = await provider.prepareRename(stubEditor(), { row: 0, column: 8 });
       expect(result).toEqual(expected);
+    }
+  });
+
+  it("finds the default rename range at an identifier boundary in a long line", async () => {
+    const padding = " ".repeat(100_000);
+    const name = "value_42$";
+    const buffer = new TextBuffer({ text: `${padding}${name};${padding}` });
+    const editor = { ...stubEditor(), getBuffer: () => buffer };
+    spyOn(buffer, "lineForRow").and.throwError("Unexpected full line read");
+    const read = spyOn(buffer, "getTextInRange").and.callThrough();
+    const session = sessionWith(() => ({ defaultBehavior: true }), {
+      renameProvider: { prepareProvider: true },
+    });
+    const provider = new RefactorProvider(managerWith(session));
+    try {
+      const position = { row: 0, column: padding.length + name.length };
+      expect(await provider.prepareRename(editor, position)).toEqual({
+        range: [
+          [0, padding.length],
+          [0, position.column],
+        ],
+      });
+      expect(read.calls.count()).toBe(2);
+      expect(read.calls.allArgs().every(([[[, start], [, end]]]) => end - start <= 256)).toBeTrue();
+    } finally {
+      buffer.destroy();
     }
   });
 

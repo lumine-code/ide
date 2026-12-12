@@ -242,6 +242,70 @@ describe("NotebookDocuments against a fake server", () => {
     expect(text).not.toHaveBeenCalled();
   });
 
+  it("reads each mounted and deferred cell once while budgeting and opening the notebook", async () => {
+    registerFakeAdapter({ capabilities: { notebookDocumentSync: RUFF_SYNC } });
+    const editor = buildCellEditor("mounted\n");
+    const read = spyOn(editor, "getText").and.callThrough();
+    const textSource = {
+      length: 5,
+      toString: jasmine.createSpy("read stored cell").and.returnValue("a😀\r\n"),
+    };
+    const bridge = notebooks.open({
+      filePath: notebookPath,
+      cells: [
+        { id: "mounted", kind: "code", editor, scopeName: "text.plain" },
+        { id: "stored", kind: "code", textSource, scopeName: "text.plain" },
+      ],
+    });
+    await bridge.attached;
+
+    const [opened] = await ofMethod("notebookDocument/didOpen");
+    expect(opened.params.cellTextDocuments.map(({ text }) => text)).toEqual([
+      "mounted\n",
+      "a😀\r\n",
+    ]);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(textSource.toString).toHaveBeenCalledTimes(1);
+  });
+
+  it("publishes a prepared cell projection without reading the raw buffer", async () => {
+    const editor = buildCellEditor("alpha😀\n".repeat(4096));
+    registerFakeAdapter(
+      { capabilities: { notebookDocumentSync: RUFF_SYNC } },
+      {
+        getDocumentProjection: (source) => ({
+          text: source === editor ? "projected = 1\n" : "projected = 2\n",
+          isCurrent: () => true,
+        }),
+      },
+    );
+    const read = spyOn(editor, "getText").and.callThrough();
+    const bridge = notebooks.open({
+      filePath: notebookPath,
+      cells: [{ id: "projected", kind: "code", editor, scopeName: "text.plain" }],
+    });
+    await bridge.attached;
+
+    const [opened] = await ofMethod("notebookDocument/didOpen");
+    expect(opened.params.cellTextDocuments[0].text).toBe("projected = 1\n");
+    expect(read).not.toHaveBeenCalled();
+
+    const replacement = buildCellEditor("beta😀\n".repeat(4096));
+    const secondRead = spyOn(replacement, "getText").and.callThrough();
+    await bridge.updateCells([
+      { id: "projected", kind: "code", editor: replacement, scopeName: "text.plain" },
+    ]);
+    await until(async () => (await ofMethod("notebookDocument/didChange")).length > 0);
+    const [change] = await ofMethod("notebookDocument/didChange");
+    expect(change.params.change.cells.textContent).toEqual([
+      {
+        document: { uri: bridge.uriForCell("projected"), version: 2 },
+        changes: [{ text: "projected = 2\n" }],
+      },
+    ]);
+    expect(secondRead).not.toHaveBeenCalled();
+  });
+
   it("retires a pending notebook projection immediately when None is selected", async () => {
     let finish, signal;
     const editor = buildCellEditor("waiting = 1\n");
@@ -636,9 +700,12 @@ describe("NotebookDocuments against a fake server", () => {
   });
 
   it("transforms notebook text on open and sends transformed full changes", async () => {
+    const transformDocumentText = jasmine
+      .createSpy("transform document")
+      .and.callFake((text) => text.replaceAll("secret", "hidden"));
     registerFakeAdapter(
       { capabilities: { notebookDocumentSync: RUFF_SYNC } },
-      { transformDocumentText: (text) => text.replaceAll("secret", "hidden") },
+      { transformDocumentText },
     );
     const editor = buildCellEditor("secret = 1\n");
     const bridge = notebooks.open({
@@ -649,6 +716,7 @@ describe("NotebookDocuments against a fake server", () => {
 
     const open = (await ofMethod("notebookDocument/didOpen"))[0].params;
     expect(open.cellTextDocuments[0].text).toBe("hidden = 1\n");
+    expect(transformDocumentText).toHaveBeenCalledTimes(1);
 
     editor.setText("secret = 2\n");
     await until(async () => (await ofMethod("notebookDocument/didChange")).length > 0);

@@ -18,8 +18,10 @@ describe("References request lifecycle", () => {
   };
   beforeEach(() => {
     emitter = new Emitter();
+    const text = "value = 1";
     const buffer = {
-      lineForRow: () => "value = 1",
+      lineLengthForRow: () => text.length,
+      getTextInRange: ([[, start], [, end]]) => text.slice(start, end),
       onDidChange: (callback) => emitter.on("text", callback),
     };
     editor = {
