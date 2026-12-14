@@ -53,6 +53,9 @@ describe("exclusive adapter controller lifecycle", () => {
     };
     editors = [editor];
     spyOn(lumine.workspace, "getTextEditors").and.callFake(() => editors);
+    spyOn(lumine.workspace, "getTextEditorsForPath").and.callFake((filePath) =>
+      editors.filter((item) => item.getPath() === filePath),
+    );
     spyOn(lumine.project, "getPaths").and.returnValue([root]);
     spyOn(manager, "reattachAll").and.resolveTo();
     starts = spyOn(Session.prototype, "start").and.callFake(async function () {

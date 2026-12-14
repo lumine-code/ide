@@ -20,7 +20,7 @@ global.lumine = {
   commands: { add: subscribe, invalidateAvailability() {} },
   grammars: { onDidAddGrammar: subscribe, onDidUpdateGrammar: subscribe, onDidRemoveGrammar: subscribe },
   project: { getPaths: () => [], onDidChangePaths: subscribe, onDidChangeFiles: subscribe, onDidInvalidateFiles: subscribe },
-  workspace: { getTextEditors: () => [], observeTextEditors: subscribe },
+  workspace: { getTextEditors: () => [], observeTextEditors: subscribe, observeTextEditorBuffers: subscribe },
   window: { onWillDestroy: subscribe },
 };
 (async () => {
