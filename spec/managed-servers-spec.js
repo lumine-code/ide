@@ -3,6 +3,7 @@ const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
 const tar = require("tar");
+const InstallApi = require("../lib/install-api");
 const LanguageServerManager = require("../lib/language-server-manager");
 const ManagedServers = require("../lib/managed-servers");
 const { compareVersions, parseSidecar } = ManagedServers;
@@ -158,7 +159,7 @@ describe("ManagedServers", () => {
 
     it("offers newer prereleases and does not offer an older prerelease as an update", () => {
       const adapter = register(githubDescriptor());
-      const installed = spyOn(managed, "installFor").and.returnValue({ version: "1.1.0-rc.2" });
+      const installed = spyOn(managed.store, "read").and.returnValue({ version: "1.1.0-rc.2" });
       managed.latest.set(adapter.id, { version: "1.1.0-rc.10" });
       expect(managed.describe(adapter).updatable).toBe(true);
       installed.and.returnValue({ version: "1.1.0-rc.10" });
@@ -215,6 +216,20 @@ describe("ManagedServers", () => {
           adapterFor(npmDescriptor({ packages: ["testpkg", { name: "companion", version: 2 }] })),
         ),
       ).toThrowError(/managedServer\.packages/);
+    });
+
+    it("rejects malformed or non-exact npm overrides", () => {
+      for (const npmOverrides of [
+        "1.0.0",
+        { testpkg: [] },
+        { "testpkg@file:../testpkg": { dependency: "2.0.0" } },
+        { testpkg: { dependency: "^2.0.0" } },
+        { testpkg: { dependency: "file:../dependency" } },
+        { testpkg: { "invalid package": "2.0.0" } },
+      ])
+        expect(() =>
+          manager.registerAdapter(adapterFor(npmDescriptor({ npmOverrides }))),
+        ).toThrowError(/managedServer\.npmOverrides/);
     });
 
     it("rejects a github-release descriptor with no assetFor or binary", () => {
@@ -393,12 +408,13 @@ describe("ManagedServers", () => {
     const latestUrl = "https://registry.npmjs.org/testpkg/latest";
     const tarballUrl = "https://registry.npmjs.org/testpkg/-/testpkg-1.1.411.tgz";
 
-    const servePackage = async (files) => {
+    const servePackage = async (files, dependencies) => {
       // npm wraps every published tree in a single `package/` directory.
       const archive = await tarball(files);
       const metadata = {
         version: "1.1.411",
         dist: { tarball: tarballUrl, integrity: integrityOf(archive) },
+        dependencies,
       };
       routes[latestUrl] = JSON.stringify(metadata);
       routes[metadataUrl] = JSON.stringify(metadata);
@@ -421,6 +437,74 @@ describe("ManagedServers", () => {
       );
       expect(fs.existsSync(install.modulePath)).toBe(true);
     });
+
+    for (const [label, latestVersion, previousOverrides] of [
+      ["the same version", "1.1.411"],
+      ["an older version", "1.0.0", { "testpkg@^1.0.0": { "@fixture/dependency": "1.0.1" } }],
+      ["no version", null],
+    ]) {
+      it(`reinstalls a stale copy with current npm overrides when latest reports ${label}`, async () => {
+        const server = "module.exports = 1;\n";
+        const npmOverrides = { "testpkg@^1.0.0": { "@fixture/dependency": "2.0.0" } };
+        await servePackage({ "package/server.js": server }, { "@fixture/dependency": "^1.0.0" });
+        const npmInstall = spyOn(InstallApi.prototype, "npmInstallPackage").and.resolveTo();
+        const previousAdapter = register(
+          npmDescriptor({ bundled: true, npmOverrides: previousOverrides }),
+        );
+        await managed.install(previousAdapter.id);
+        const previousInstall = managed.installFor(previousAdapter);
+        const recordPath = managed.recordPath(previousAdapter);
+        const previousPolicy = JSON.parse(fs.readFileSync(recordPath, "utf8")).npmPolicy;
+        if (previousOverrides) expect(previousPolicy).toMatch(/^[a-f0-9]{64}$/);
+        else expect(previousPolicy).toBeUndefined();
+        await manager.unregisterAdapter(previousAdapter);
+
+        const adapter = register(npmDescriptor({ bundled: true, npmOverrides }));
+        expect(managed.installFor(adapter)).toBeNull();
+        expect(manager.adapterContext(adapter, scratch).getManagedServer()).toBeNull();
+        expect(fs.readFileSync(previousInstall.modulePath, "utf8")).toBe(server);
+        expect(managed.describe(adapter)).toEqual(
+          jasmine.objectContaining({
+            installed: "1.1.411",
+            hasInstall: true,
+            available: null,
+            reinstallRequired: true,
+            updatable: true,
+          }),
+        );
+
+        if (latestVersion) routes[latestUrl] = JSON.stringify({ version: latestVersion });
+        else delete routes[latestUrl];
+        npmInstall.calls.reset();
+        npmInstall.and.callFake(async (name, version, stage) => {
+          expect(name).toBe("testpkg");
+          expect(version).toBe("1.1.411");
+          expect(stage).not.toBe(previousInstall.directory);
+          expect(JSON.parse(fs.readFileSync(path.join(stage, "package.json"), "utf8"))).toEqual({
+            private: true,
+            overrides: npmOverrides,
+          });
+          expect(fs.readFileSync(path.join(stage, adapter.managedServer.module), "utf8")).toBe(
+            server,
+          );
+        });
+
+        const record = await managed.update(adapter.id);
+        expect(npmInstall).toHaveBeenCalledTimes(1);
+        expect(record.version).toBe("1.1.411");
+        expect(record.npmPolicy).toMatch(/^[a-f0-9]{64}$/);
+        expect(record.npmPolicy).not.toBe(previousPolicy);
+        expect(JSON.parse(fs.readFileSync(recordPath, "utf8")).npmPolicy).toBe(record.npmPolicy);
+        expect(manager.adapterContext(adapter, scratch).getManagedServer()?.modulePath).toBe(
+          previousInstall.modulePath,
+        );
+        expect(managed.describe(adapter).updatable).toBe(false);
+
+        routes[latestUrl] = routes[metadataUrl];
+        expect(await managed.update(adapter.id)).toEqual({ upToDate: true, version: "1.1.411" });
+        expect(npmInstall).toHaveBeenCalledTimes(1);
+      });
+    }
 
     it("pins a companion package to its own descriptor version", async () => {
       await servePackage({ "package/server.js": "module.exports = 1;\n" });
