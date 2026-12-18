@@ -247,6 +247,13 @@ describe("ManagedServers", () => {
           installServerNpmOverrides: { testpkg: { dependency: "^2.0.0" } },
         }),
       ).toThrowError(/installServerNpmOverrides/);
+      expect(() =>
+        manager.registerAdapter({
+          ...adapterFor(undefined),
+          installServer: async () => ({ module: "server.js" }),
+          installServerNpmOverrides: { ".": "1.0.1" },
+        }),
+      ).toThrowError(/installServerNpmOverrides/);
     });
 
     it("rejects a github-release descriptor with no assetFor or binary", () => {
@@ -462,7 +469,7 @@ describe("ManagedServers", () => {
     ]) {
       it(`reinstalls a stale copy with current npm overrides when latest reports ${label}`, async () => {
         const server = "module.exports = 1;\n";
-        const npmOverrides = { "testpkg@^1.0.0": { "@fixture/dependency": "2.0.0" } };
+        const npmOverrides = { "testpkg@^1.0.0": { ".": "1.0.1", "@fixture/dependency": "2.0.0" } };
         await servePackage({ "package/server.js": server }, { "@fixture/dependency": "^1.0.0" });
         const npmInstall = spyOn(InstallApi.prototype, "npmInstallPackage").and.resolveTo();
         const previousAdapter = register(

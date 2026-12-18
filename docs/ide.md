@@ -506,7 +506,7 @@ async resolveServer(context) {
 
 The resolver applies the selection order and validates the selected payload. Add `bundledPath` when the adapter also ships a server; uninstalling the managed copy then reveals that bundled floor before PATH discovery. An invalid managed installation rejects, so its broken payload remains visible to the user.
 
-The optional `npmOverrides` supplies npm dependency overrides for the managed project's staging manifest. Use package names or package names qualified by a semver range as keys, and exact npm versions as replacement values. When the overrides change, the old managed copy remains visible in Manage Servers and **Update** can reinstall the same server version. Server selection uses the next source in the adapter's resolver order until that update succeeds.
+The optional `npmOverrides` supplies npm dependency overrides for the managed project's staging manifest. Use package names or package names qualified by a semver range as keys, and exact npm versions as replacement values. A nested `"."` key selects the version of the enclosing package. When the overrides change, the old managed copy remains visible in Manage Servers and **Update** can reinstall the same server version. Server selection uses the next source in the adapter's resolver order until that update succeeds.
 
 When a dependency override is required to run the server safely, register its managed descriptor only if the IDE service advertises `supportsManagedNpmOverrides`. An older IDE still resolves the adapter's bundled module when it declares one.
 
