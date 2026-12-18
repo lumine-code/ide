@@ -113,6 +113,7 @@ interface LanguageServerAdapter {
   managedServerDisplayName?: string;
   bundledServer?: boolean;
   installServer?(context: ServerInstallContext): Promise<AdapterInstallResult>;
+  installServerNpmOverrides?: NpmOverrides;
   latestServerVersion?(api: InstallApi): Promise<string | null>;
   transformDocumentText?(text: string, context: { editor: TextEditor; uri: string }): string;
   restoreDocumentText?(text: string, context: { editor: TextEditor; uri: string }): string;
@@ -567,6 +568,8 @@ A completed installation expires its signal after delivering the operation's res
 | `setServerInstallationStatus(status)`              | `waiting` \| `checking` \| `downloading` \| `installing` \| `failed` \| `null`                                                                 |
 
 Two things to know. **`managedServer` and `installServer` are mutually exclusive** — declaring both leaves it ambiguous which one fills the staging directory, and is rejected at `registerAdapter`. And a custom installer still owns verification policy: pass the release asset's `digest` to `downloadFile`, or call `verifyFileChecksum` for a file acquired another way; omitting both is an explicit unverified download.
+
+A custom npm installer can declare `installServerNpmOverrides` when the IDE service advertises `supportsInstallServerNpmOverrides`. IDE writes the staging `package.json` before it calls `installServer`. These overrides use the same structure and reinstall policy as `managedServer.npmOverrides`.
 
 XZ tar archives use a small WebAssembly decoder and the existing Node tar implementation, without a native decompressor or host archive tool. Extraction validates the complete entry list before writing files: only regular files and directories are accepted, traversal and ambiguous paths are refused, and existing files or directory links cannot be overwritten or followed. Component stripping and executable permissions are preserved; temporary decoded tar data is removed after success or failure.
 

@@ -232,6 +232,23 @@ describe("ManagedServers", () => {
         ).toThrowError(/managedServer\.npmOverrides/);
     });
 
+    it("accepts custom npm overrides only with an installer and exact replacements", () => {
+      const npmOverrides = { "testpkg@^1.0.0": { "@fixture/dependency": "2.0.0" } };
+      expect(() =>
+        manager.registerAdapter({
+          ...adapterFor(undefined),
+          installServerNpmOverrides: npmOverrides,
+        }),
+      ).toThrowError(/installServerNpmOverrides/);
+      expect(() =>
+        manager.registerAdapter({
+          ...adapterFor(undefined),
+          installServer: async () => ({ module: "server.js" }),
+          installServerNpmOverrides: { testpkg: { dependency: "^2.0.0" } },
+        }),
+      ).toThrowError(/installServerNpmOverrides/);
+    });
+
     it("rejects a github-release descriptor with no assetFor or binary", () => {
       expect(() =>
         manager.registerAdapter(adapterFor(githubDescriptor({ assetFor: undefined }))),
@@ -568,6 +585,81 @@ describe("ManagedServers", () => {
       register(npmDescriptor());
       await expectAsync(managed.install("ide-test")).toBeRejectedWithError(/no integrity hash/);
     });
+  });
+
+  describe("npm overrides for a custom installer", () => {
+    for (const [label, latestOnUpdate] of [
+      ["the same version", "4.10.0"],
+      ["no version", null],
+    ]) {
+      it(`reinstalls a legacy copy when the installer reports ${label}`, async () => {
+        const installedVersion = "4.10.0";
+        const module = "server.js";
+        const previousAdapter = {
+          ...adapterFor(undefined),
+          latestServerVersion: async () => installedVersion,
+          installServer: async ({ storagePath, version }) => {
+            fs.writeFileSync(path.join(storagePath, module), "module.exports = 'previous';\n");
+            return { module, version };
+          },
+        };
+        manager.registerAdapter(previousAdapter);
+        const legacyRecord = await managed.install(previousAdapter.id);
+        expect(legacyRecord.npmPolicy).toBeUndefined();
+        const legacyInstall = managed.installFor(previousAdapter);
+        await manager.unregisterAdapter(previousAdapter);
+
+        let latestVersion = latestOnUpdate;
+        const npmOverrides = { "testpkg@^1.0.0": { "@fixture/dependency": "2.0.0" } };
+        const install = jasmine
+          .createSpy("custom installer")
+          .and.callFake(async ({ storagePath, version }) => {
+            expect(storagePath).not.toBe(legacyInstall.directory);
+            expect(version).toBe(installedVersion);
+            expect(
+              JSON.parse(fs.readFileSync(path.join(storagePath, "package.json"), "utf8")),
+            ).toEqual({
+              private: true,
+              overrides: npmOverrides,
+            });
+            expect(fs.readFileSync(legacyInstall.modulePath, "utf8")).toContain("previous");
+            fs.writeFileSync(path.join(storagePath, module), "module.exports = 'current';\n");
+            return { module, version };
+          });
+        const adapter = {
+          ...adapterFor(undefined),
+          latestServerVersion: async () => latestVersion,
+          installServer: install,
+          installServerNpmOverrides: npmOverrides,
+        };
+        manager.registerAdapter(adapter);
+
+        expect(manager.adapterContext(adapter, scratch).getManagedServer()).toBeNull();
+        expect(managed.describe(adapter)).toEqual(
+          jasmine.objectContaining({
+            installed: installedVersion,
+            reinstallRequired: true,
+            updatable: true,
+          }),
+        );
+
+        const record = await managed.update(adapter.id);
+        expect(record.source).toBe("adapter");
+        expect(record.version).toBe(installedVersion);
+        expect(record.npmPolicy).toMatch(/^[a-f0-9]{64}$/);
+        const current = manager.adapterContext(adapter, scratch).getManagedServer();
+        expect(current.npmPolicy).toBe(record.npmPolicy);
+        expect(fs.readFileSync(current.modulePath, "utf8")).toContain("current");
+        expect(managed.describe(adapter).updatable).toBe(false);
+
+        latestVersion = installedVersion;
+        expect(await managed.update(adapter.id)).toEqual({
+          upToDate: true,
+          version: installedVersion,
+        });
+        expect(install).toHaveBeenCalledTimes(1);
+      });
+    }
   });
 
   describe("resolution and removal", () => {
