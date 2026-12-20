@@ -3,6 +3,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { pathToFileURL } = require("node:url");
+const { waitWithSignal } = require("lumine");
 
 const FIXTURE = path.join(__dirname, "fixtures", "fake-server.js");
 const INLINE_METHOD = "textDocument/inlineCompletion";
@@ -97,16 +98,25 @@ describe("LSP inline completion through the editor", () => {
         cwd: rootPath,
       }),
     };
-    registration = service.registerAdapter(adapter);
-    const session = await waitFor(
-      () =>
-        service
-          .getSessions()
-          .find((entry) => entry.adapter === adapter && entry.state === "running"),
-      "the fixture to initialize",
-    );
-    expect(await service.activeSessionForEditor(editor)).toBe(session);
-    return session;
+    const ready = Promise.withResolvers();
+    const subscription = service.onDidChangeSession(({ session, state, error }) => {
+      if (session.adapter !== adapter) return;
+      if (state === "running") ready.resolve(session);
+      if (state === "failed")
+        ready.reject(error ?? new Error("The inline fixture failed to start"));
+    });
+    try {
+      // Registration attaches asynchronously and starts a real child process.
+      // Use its readiness and error events before testing any editor input.
+      registration = service.registerAdapter(adapter);
+      const session = await waitWithSignal(ready.promise, AbortSignal.timeout(10000), () => {
+        throw new Error("The inline fixture did not report a running session within 10 seconds");
+      });
+      expect(await service.activeSessionForEditor(editor)).toBe(session);
+      return session;
+    } finally {
+      subscription.dispose();
+    }
   }
 
   const received = (session) => session.request("test/getReceived");
