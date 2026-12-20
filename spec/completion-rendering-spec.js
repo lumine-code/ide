@@ -2,13 +2,19 @@ describe("IDE completion documentation through autocomplete", () => {
   let editor, registration, watchRegistration, autocompletePackage, CompletionProvider;
 
   beforeEach(async () => {
-    const textGrammarPackage = await lumine.packages.activatePackage("language-text");
-    await textGrammarPackage.resourceLoadPromise;
     jasmine.useRealClock();
+    // Activation starts grammar registration but does not wait for it.
+    // Completing a late grammar change cancels autocomplete's pending request.
+    for (const name of [
+      "language-text",
+      "language-javascript",
+      "language-typescript",
+      "language-python",
+    ]) {
+      const grammarPackage = await lumine.packages.activatePackage(name);
+      await grammarPackage.resourceLoadPromise;
+    }
     jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
-    await lumine.packages.activatePackage("language-javascript");
-    await lumine.packages.activatePackage("language-typescript");
-    await lumine.packages.activatePackage("language-python");
     lumine.config.set("autocomplete.enableAutoActivation", false);
     lumine.config.set("autocomplete.enableBuiltinProvider", false);
     autocompletePackage = await lumine.packages.activatePackage("autocomplete");
@@ -26,13 +32,14 @@ describe("IDE completion documentation through autocomplete", () => {
     editor = await lumine.workspace.open(path);
     editor.setText(word);
     editor.setCursorBufferPosition([0, word.length]);
-    await editor.whenGrammarSettled();
+    expect(await editor.whenGrammarSettled()).toBe(true);
     // The first pane mount can complete after workspace.open. Autocomplete's
     // command belongs to the focused editor, so wait for the surface and focus
     // it explicitly rather than relying on a platform's window startup focus.
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
     const scope = editor.getGrammar().scopeName;
+    expect(scope).toBe(path.endsWith(".py") ? "source.python" : "source.js");
     const session = {
       adapter: path.endsWith(".py") ? require("./helpers/documentation-adapter")() : {},
       supports: () => true,
@@ -58,15 +65,25 @@ describe("IDE completion documentation through autocomplete", () => {
     watchRegistration = autocompletePackage.mainModule.provideAutocompleteWatchEditor()(editor);
     const editorElement = editor.getElement();
     editorElement.focus();
-    expect(autocompletePackage.mainModule.autocompleteManager.editor).toBe(editor);
+    const manager = autocompletePackage.mainModule.autocompleteManager;
+    expect(manager.editor).toBe(editor);
+    expect(lumine.commands.canDispatch(editorElement, "autocomplete:activate")).toBe(true);
     lumine.commands.dispatch(editorElement, "autocomplete:activate");
+    const list = manager.suggestionList;
     const deadline = Date.now() + 4000;
     while (Date.now() < deadline) {
-      const content = editor.getElement().querySelector(".suggestion-description-content");
-      if (content?.querySelector("pre .syntax--source")) return content;
+      const view = list.activeEditor === editor ? list.suggestionListElement : null;
+      if (view?.element.isConnected && view.descriptionContent.querySelector("pre .syntax--source"))
+        return view.descriptionContent;
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    throw new Error("IDE completion documentation did not render");
+    const listState =
+      list.activeEditor === editor
+        ? "open on the expected editor"
+        : "not open on the expected editor";
+    throw new Error(
+      `IDE completion documentation did not render for ${scope}; popup was ${listState}`,
+    );
   }
 
   it("colors a Python signature with omitted parameters and nested callable return types", async () => {
