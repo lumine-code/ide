@@ -1,4 +1,6 @@
-const clone = require("../lib/clone-diagnostic");
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const clone = require("../../lib/clone-diagnostic");
 
 describe("Diagnostic snapshots", () => {
   it("copies protocol values, sparse arrays and optional fields without losing primitive distinctions", () => {
@@ -19,12 +21,12 @@ describe("Diagnostic snapshots", () => {
     input.related[2] = 3;
     input.related.extra = "metadata";
     const output = clone(input);
-    expect(output).toEqual(structuredClone(input));
-    expect(Object.is(output.data.negativeZero, -0)).toBeTrue();
-    expect(1 in output.related).toBeFalse();
-    expect(Object.hasOwn(output.data, "missing")).toBeTrue();
+    assert.deepEqual(output, structuredClone(input));
+    assert.equal(Object.is(output.data.negativeZero, -0), true);
+    assert.equal(1 in output.related, false);
+    assert.equal(Object.hasOwn(output.data, "missing"), true);
     output.range.start.line = 9;
-    expect(input.range.start.line).toBe(1);
+    assert.equal(input.range.start.line, 1);
   });
 
   it("retains aliases and cycles within one snapshot while owning separate snapshots independently", () => {
@@ -34,27 +36,27 @@ describe("Diagnostic snapshots", () => {
     shared.owner = input;
     const first = clone(input),
       second = clone(input);
-    expect(first.self).toBe(first);
-    expect(first.first).toBe(first.second);
-    expect(first.first.owner).toBe(first);
-    expect(first.first).not.toBe(second.first);
-    expect(first.first).not.toBe(shared);
+    assert.equal(first.self, first);
+    assert.equal(first.first, first.second);
+    assert.equal(first.first.owner, first);
+    assert.notEqual(first.first, second.first);
+    assert.notEqual(first.first, shared);
   });
 
   it("copies a __proto__ data property without changing the target prototype", () => {
     const input = Object.create(null);
     input.__proto__ = { injected: true };
     const output = clone(input);
-    expect(Object.getPrototypeOf(output)).toBe(Object.prototype);
-    expect(Object.hasOwn(output, "__proto__")).toBeTrue();
-    expect(output.__proto__).toEqual({ injected: true });
-    expect(output.injected).toBeUndefined();
+    assert.equal(Object.getPrototypeOf(output), Object.prototype);
+    assert.equal(Object.hasOwn(output, "__proto__"), true);
+    assert.deepEqual(output.__proto__, { injected: true });
+    assert.equal(output.injected, undefined);
   });
 
   it("ignores non-enumerable and symbol properties just like structuredClone", () => {
     const input = { visible: 1, [Symbol("hidden")]: () => {} };
     Object.defineProperty(input, "hidden", { value: () => {} });
-    expect(clone(input)).toEqual({ visible: 1 });
+    assert.deepEqual(clone(input), { visible: 1 });
   });
 
   it("defines data properties without invoking inherited setters", () => {
@@ -70,9 +72,9 @@ describe("Diagnostic snapshots", () => {
     try {
       const input = JSON.parse('{"diagnosticSnapshotTestField":{"value":1}}');
       const output = clone(input);
-      expect(Object.hasOwn(output, key)).toBeTrue();
-      expect(output[key]).toEqual({ value: 1 });
-      expect(writes).toBe(0);
+      assert.equal(Object.hasOwn(output, key), true);
+      assert.deepEqual(output[key], { value: 1 });
+      assert.equal(writes, 0);
     } finally {
       if (previous) Object.defineProperty(Object.prototype, key, previous);
       else delete Object.prototype[key];
@@ -88,8 +90,8 @@ describe("Diagnostic snapshots", () => {
         return { value: "from getter" };
       },
     };
-    expect(clone(input)).toEqual({ first: { plain: true }, data: { value: "from getter" } });
-    expect(reads).toBe(1);
+    assert.deepEqual(clone(input), { first: { plain: true }, data: { value: "from getter" } });
+    assert.equal(reads, 1);
   });
 
   it("preserves non-protocol values through the native clone", () => {
@@ -103,14 +105,14 @@ describe("Diagnostic snapshots", () => {
     };
     input.regexp.lastIndex = 4;
     const output = clone(input);
-    expect(output.date.getTime()).toBe(1234);
-    expect(output.regexp.source).toBe("value");
-    expect(output.regexp.flags).toBe("gi");
-    expect(output.regexp.lastIndex).toBe(0);
-    expect(output.map.get("key")).toEqual({ value: 1 });
-    expect([...output.set]).toEqual([1, 2]);
+    assert.equal(output.date.getTime(), 1234);
+    assert.equal(output.regexp.source, "value");
+    assert.equal(output.regexp.flags, "gi");
+    assert.equal(output.regexp.lastIndex, 0);
+    assert.deepEqual(output.map.get("key"), { value: 1 });
+    assert.deepEqual([...output.set], [1, 2]);
     output.bytes[0] = 9;
-    expect(bytes[0]).toBe(1);
+    assert.equal(bytes[0], 1);
   });
 
   it("preserves native failures for unsupported values without inspecting proxy traps", () => {
@@ -131,9 +133,9 @@ describe("Diagnostic snapshots", () => {
       } catch (failure) {
         error = failure;
       }
-      expect(error?.name).toBe("DataCloneError");
+      assert.equal(error?.name, "DataCloneError");
     }
-    expect(traps).toBe(0);
+    assert.equal(traps, 0);
   });
 
   it("copies deeply nested diagnostic data without recursive traversal", () => {
@@ -143,6 +145,6 @@ describe("Diagnostic snapshots", () => {
     tail.value = "leaf";
     let output = clone(input);
     for (let index = 0; index < 5000; index++) output = output.child;
-    expect(output.value).toBe("leaf");
+    assert.equal(output.value, "leaf");
   });
 });
