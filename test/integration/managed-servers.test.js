@@ -15,17 +15,13 @@ const sha256 = (buffer) => crypto.createHash("sha256").update(buffer).digest("he
 const integrityOf = (buffer) =>
   `sha512-${crypto.createHash("sha512").update(buffer).digest("base64")}`;
 
-// A response of the shape `fetch` returns, for whichever body the route serves.
-const respond = (body) => ({
-  ok: true,
-  status: 200,
-  json: async () => JSON.parse(Buffer.isBuffer(body) ? body.toString("utf8") : body),
-  text: async () => (Buffer.isBuffer(body) ? body.toString("utf8") : String(body)),
-  arrayBuffer: async () => {
-    const buffer = Buffer.isBuffer(body) ? body : Buffer.from(String(body));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  },
-});
+// Binary assets must reach staging without materializing another complete copy.
+const respond = (body) => {
+  const reply = new Response(body);
+  if (Buffer.isBuffer(body))
+    reply.arrayBuffer = () => assert.fail("A managed asset was read into memory.");
+  return reply;
+};
 const missing = (status = 404) => ({
   ok: false,
   status,

@@ -95,6 +95,25 @@ describe("Exact GitHub release asset transfer", () => {
     assert.deepEqual(await download(asset, { request }), bytes);
     assert.equal(calls[0].headers.Authorization, undefined);
   });
+
+  it("streams a fallback asset without accepting a partial or mismatched response", async () => {
+    const { request } = await fixture((_req, res) => res.end(bytes));
+    const received = [];
+    const consume = async (chunks) => {
+      for await (const chunk of chunks) received.push(chunk);
+    };
+    assert.equal(await download(asset, { request, consume }), undefined);
+    assert.deepEqual(Buffer.concat(received), bytes);
+    await assert.rejects(
+      download({ ...asset, digest: `sha256:${"0".repeat(64)}` }, { request, consume }),
+      /published size and SHA-256/,
+    );
+    await assert.rejects(
+      download({ ...asset, size: bytes.length - 1 }, { request, consume }),
+      /exceeds its published size/,
+    );
+    await assert.rejects(download(asset, { request, consume: async () => {} }), /incomplete/);
+  });
   for (const location of [
     "http://release-assets.githubusercontent.com/archive",
     "https://untrusted.example/archive",
