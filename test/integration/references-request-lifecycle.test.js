@@ -14,11 +14,6 @@ describe("References request lifecycle", () => {
     uri,
     range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
   };
-  const deferred = () => {
-    let resolve;
-    const promise = new Promise((done) => (resolve = done));
-    return { promise, resolve };
-  };
   beforeEach(() => {
     emitter = new Emitter();
     const text = "value = 1";
@@ -59,8 +54,8 @@ describe("References request lifecycle", () => {
     const inbound = new PassThrough();
     const connection = RpcConnection.stdio({ stdout: inbound, stdin: outbound });
     const server = RpcConnection.stdio({ stdout: outbound, stdin: inbound });
-    const started = deferred(),
-      reply = deferred();
+    const started = Promise.withResolvers(),
+      reply = Promise.withResolvers();
     server.onRequest("textDocument/references", ({ position }) => {
       if (position.character !== 1) return [location];
       started.resolve();
@@ -92,9 +87,9 @@ describe("References request lifecycle", () => {
   });
 
   it("keeps a panel's captured position when highlighting follows a moved cursor", async () => {
-    const panelReply = deferred(),
-      highlightReply = deferred(),
-      highlightStarted = deferred();
+    const panelReply = Promise.withResolvers(),
+      highlightReply = Promise.withResolvers(),
+      highlightStarted = Promise.withResolvers();
     const server = session((_method, { position }, { signal }) => {
       if (position.character === 1) return panelReply.promise;
       highlightStarted.resolve(signal);
@@ -114,8 +109,8 @@ describe("References request lifecycle", () => {
 
   for (const phase of ["startup", "RPC"]) {
     it(`propagates a caller abort during ${phase} without waiting for a stalled reply`, async () => {
-      const held = deferred(),
-        started = deferred();
+      const held = Promise.withResolvers(),
+        started = Promise.withResolvers();
       const server = session((_method, _params, { signal }) => {
         started.resolve(signal);
         return held.promise;
@@ -142,8 +137,8 @@ describe("References request lifecycle", () => {
   }
 
   it("does not let an older readiness wait cancel or send a newer lookup", async () => {
-    const older = deferred(),
-      newer = deferred();
+    const older = Promise.withResolvers(),
+      newer = Promise.withResolvers();
     let readiness = 0;
     const asked = [];
     const server = session(async (_method, params) => {
@@ -161,7 +156,7 @@ describe("References request lifecycle", () => {
   });
 
   it("copies the requested point before waiting for sessions", async () => {
-    const readiness = deferred(),
+    const readiness = Promise.withResolvers(),
       asked = [];
     provider = createProvider(() => readiness.promise);
     const point = new Point(0, 2);
@@ -179,7 +174,7 @@ describe("References request lifecycle", () => {
 
   it("observes buffer cursor changes when the editor exposes that channel", async () => {
     editor.onDidChangeCursorBufferPosition = (callback) => emitter.on("buffer-cursor", callback);
-    const readiness = deferred();
+    const readiness = Promise.withResolvers();
     const active = mock.fn(() => readiness.promise);
     provider = createProvider(active);
     const result = provider.findReferences(editor, new Point(0, 2));
@@ -198,7 +193,7 @@ describe("References request lifecycle", () => {
   });
 
   it("cancels startup and releases request subscriptions when disposed", async () => {
-    const readiness = deferred();
+    const readiness = Promise.withResolvers();
     const result2 = [location];
     const request = mock.fn(async () => result2);
     const active = mock.fn(() => readiness.promise);
@@ -219,8 +214,8 @@ describe("References request lifecycle", () => {
 
   for (const event of ["text", "path", "grammar", "cursor", "destroy"]) {
     it(`abandons ${event} changes during RPC even if the server ignores the signal`, async () => {
-      const started = deferred(),
-        reply = deferred();
+      const started = Promise.withResolvers(),
+        reply = Promise.withResolvers();
       let signal;
       provider = createProvider(async () => [
         session(async (_method, _params, options) => {
@@ -240,7 +235,7 @@ describe("References request lifecycle", () => {
 
   it("abandons a text change before RPC and releases completed request listeners", async () => {
     const result2 = [location];
-    const readiness = deferred(),
+    const readiness = Promise.withResolvers(),
       request = mock.fn(async () => result2);
     const active = mock.fn(() => readiness.promise);
     provider = createProvider(active);
@@ -312,7 +307,7 @@ describe("References request lifecycle", () => {
       writer.resume();
       const connection = new RpcConnection(reader, writer);
       const lifecycle = new Emitter();
-      const started = deferred();
+      const started = Promise.withResolvers();
       let signal;
       const server = {
         state: "running",

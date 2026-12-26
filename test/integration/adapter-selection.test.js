@@ -3,14 +3,6 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { selectAdapters } = require("../../lib/adapter-selection");
-const deferred = () => {
-  let resolve, reject;
-  const promise = new Promise((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-};
 const flush = async () => {
   for (let i = 0; i < 80; i++) await Promise.resolve();
 };
@@ -123,7 +115,7 @@ describe("exclusive adapter controller lifecycle", () => {
       b = makeAdapter("b", 1);
     manager.registerAdapter(a);
     const old = await manager.ensureSession(a, root, { editor }),
-      stopping = deferred();
+      stopping = Promise.withResolvers();
     old.process = { exitCode: null, signalCode: null };
     old.processExited = false;
     old.stop = () => stopping.promise;
@@ -143,7 +135,7 @@ describe("exclusive adapter controller lifecycle", () => {
     assert.equal(starts.mock.callCount(), 2);
   });
   it("cancels a superseded pending resolver without publishing or spawning it", async () => {
-    const resolution = deferred(),
+    const resolution = Promise.withResolvers(),
       a = makeAdapter("a"),
       b = makeAdapter("b", 1);
     a.resolveServer.mock.mockImplementation(() => resolution.promise);

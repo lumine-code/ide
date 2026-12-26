@@ -3,14 +3,6 @@ const { describe, mock, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-const deferred = () => {
-  let resolve, reject;
-  const promise = new Promise((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-};
 const flush = async () => {
   for (let tick = 0; tick < 100; tick++) await Promise.resolve();
 };
@@ -63,8 +55,8 @@ describe("session controller physical process ownership", () => {
   });
 
   it("waits for an obsolete starting replacement's physical exit after cleanup fails", async () => {
-    const initializing = deferred();
-    const stopping = deferred();
+    const initializing = Promise.withResolvers();
+    const stopping = Promise.withResolvers();
     let obsolete;
     const start = mock.method(Session.prototype, "start", function () {
       childStarted(this);
@@ -182,7 +174,7 @@ describe("session controller physical process ownership", () => {
   it("retries the current failure after an obsolete child fails during a manual restart", async (t) => {
     using clock = useClock(t);
 
-    const resolving = deferred();
+    const resolving = Promise.withResolvers();
     const start = mock.method(Session.prototype, "start", async function () {
       childStarted(this);
       this.setState("running");

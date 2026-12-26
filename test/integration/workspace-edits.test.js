@@ -6,12 +6,6 @@ const path = require("node:path");
 const LanguageServerManager = require("../../lib/language-server-manager");
 const C = require("../../lib/converters");
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((complete) => (resolve = complete));
-  return { promise, resolve };
-};
-
 describe("Workspace edit target lifetimes", () => {
   let manager, tempDir, editors, filePlan;
 
@@ -303,8 +297,8 @@ describe("Workspace edit target lifetimes", () => {
     const ensure = mock.fn();
     const record = { filePath: notebookPath, cellIndexOf: () => 0 };
     manager.workspaceDocuments.bindUri({ uri, cellId: "cell", record });
-    const entered = deferred();
-    const prepared = deferred();
+    const entered = Promise.withResolvers();
+    const prepared = Promise.withResolvers();
     manager.setFileOperationsExecutor({
       prepare: () => {
         entered.resolve();
@@ -362,8 +356,8 @@ describe("Workspace edit target lifetimes", () => {
   for (const replaceDocument of [false, true]) {
     it(`captures ${replaceDocument ? "document generations" : "unversioned buffer revisions"} before file preparation waits`, async () => {
       const { editor, uri, document, session } = await openTarget();
-      const preparation = deferred();
-      const entered = deferred();
+      const preparation = Promise.withResolvers();
+      const entered = Promise.withResolvers();
       manager.setFileOperationsExecutor({
         prepare: async () => {
           entered.resolve();
@@ -397,8 +391,8 @@ describe("Workspace edit target lifetimes", () => {
 
   it("disposes a waiting plan and prevents mutation when the manager deactivates", async () => {
     const { editor, uri } = await openTarget();
-    const confirmation = deferred();
-    const entered = deferred();
+    const confirmation = Promise.withResolvers();
+    const entered = Promise.withResolvers();
     const mutate = mock.method(editor, "setTextInBufferRange");
     mock.method(lumine.window, "confirm", () => {
       entered.resolve();
@@ -444,8 +438,8 @@ describe("Workspace edit target lifetimes", () => {
   ]) {
     it(`cancels executor validation before filesystem mutation on ${label}`, async () => {
       const filePath = path.join(tempDir, "unrelated.txt");
-      const validation = deferred();
-      const entered = deferred();
+      const validation = Promise.withResolvers();
+      const entered = Promise.withResolvers();
       filePlan.executeNext.mock.mockImplementation(async ({ signal } = {}) => {
         entered.resolve();
         await validation.promise;
@@ -469,8 +463,8 @@ describe("Workspace edit target lifetimes", () => {
 
   it("cancels executor validation when its source session stops", async () => {
     const filePath = path.join(tempDir, "unrelated.txt");
-    const validation = deferred();
-    const entered = deferred();
+    const validation = Promise.withResolvers();
+    const entered = Promise.withResolvers();
     let stateChanged;
     const dispose = mock.fn();
     const session = {
@@ -510,8 +504,8 @@ describe("Workspace edit target lifetimes", () => {
   it("rechecks a rename target opened during the executor's path inspection", async () => {
     const source = path.join(tempDir, "unrelated.txt");
     const target = path.join(tempDir, "late-open-target.js");
-    const inspection = deferred();
-    const entered = deferred();
+    const inspection = Promise.withResolvers();
+    const entered = Promise.withResolvers();
     manager.setFileOperationsExecutor({
       prepare: async () => ({ status: "ready", plan: filePlan }),
       inspect: async (paths) => {
@@ -545,8 +539,8 @@ describe("Workspace edit target lifetimes", () => {
 
   it("rechecks document generation after an awaited file step", async () => {
     const { editor, uri, document, session } = await openTarget();
-    const execution = deferred();
-    const entered = deferred();
+    const execution = Promise.withResolvers();
+    const entered = Promise.withResolvers();
     filePlan.executeNext.mock.mockImplementation(async () => {
       entered.resolve();
       await execution.promise;

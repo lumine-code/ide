@@ -8,11 +8,6 @@ const Manager = require("../../lib/language-server-manager");
 const C = require("../../lib/converters");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((yes) => (resolve = yes));
-  return { promise, resolve };
-};
 const flush = async () => {
   for (let tick = 0; tick < 30; tick++) await Promise.resolve();
 };
@@ -162,7 +157,7 @@ describe("Staged file operation preparations", () => {
 
   it("abandons an ignored cancellation immediately and discards the late reply", async () => {
     const target = file("cancelled.test");
-    const reply = deferred();
+    const reply = Promise.withResolvers();
     const session = sessionFor(() => reply.promise);
     const controller = new AbortController();
     const warning = mock.method(lumine.notifications, "addWarning", () => {});
@@ -181,7 +176,7 @@ describe("Staged file operation preparations", () => {
 
   it("rejects a relevant buffer changed and reverted while the server was preparing", async () => {
     const editor = await open("changed-during-request.test");
-    const reply = deferred();
+    const reply = Promise.withResolvers();
     sessionFor(() => reply.promise, editor);
     const pending = manager.prepareRenameFiles(payload());
     editor.setText("changed\n");
@@ -271,7 +266,7 @@ describe("Staged file operation preparations", () => {
     const target = file("late-open.test");
     sessionFor(async () => editFor(target));
     const stage = await manager.prepareRenameFiles(payload());
-    const acquisition = deferred();
+    const acquisition = Promise.withResolvers();
     mock.method(manager.workspaceEdits, "editorForWorkspaceEdit", () => acquisition.promise);
     const editor = lumine.workspace.buildTextEditor();
     editor.setText("original\n");
@@ -288,7 +283,7 @@ describe("Staged file operation preparations", () => {
   it("checks caller path guards after an awaited inspection", async () => {
     const target = file("path-guard.test");
     sessionFor(async () => editFor(target));
-    const inspection = deferred();
+    const inspection = Promise.withResolvers();
     manager.setFileOperationsExecutor({ inspect: () => inspection.promise });
     const stage = await manager.prepareRenameFiles(payload());
     let current = true;
@@ -364,8 +359,8 @@ describe("Staged file operation preparations", () => {
         const editor = await open(`timeout-${kind}-${stalled}.test`);
 
         using clock = useClock(t);
-        const firstReply = deferred();
-        const secondReply = deferred();
+        const firstReply = Promise.withResolvers();
+        const secondReply = Promise.withResolvers();
         const first = sessionFor(() => firstReply.promise, editor);
         const second = sessionFor(() => secondReply.promise, editor);
         const warning = mock.method(lumine.notifications, "addWarning", () => {});
@@ -394,7 +389,7 @@ describe("Staged file operation preparations", () => {
 
   it("invalidates an outstanding preparation when the manager deactivates", async () => {
     const editor = await open("deactivated.test");
-    const reply = deferred();
+    const reply = Promise.withResolvers();
     sessionFor(() => reply.promise, editor);
     const pending = manager.prepareRenameFiles(payload());
     await manager.deactivate();

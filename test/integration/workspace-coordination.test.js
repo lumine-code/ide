@@ -5,12 +5,6 @@ const WorkspaceDocuments = require("../../lib/workspace-documents");
 const WorkspaceFileOperations = require("../../lib/workspace-file-operations");
 const C = require("../../lib/converters");
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((complete) => (resolve = complete));
-  return { promise, resolve };
-};
-
 const editorStub = () => ({
   getPath: () => undefined,
   getGrammar: () => ({ fileTypes: ["py"] }),
@@ -173,8 +167,8 @@ describe("Workspace file-operation lifecycle coordination", () => {
   afterEach(() => operations.dispose());
 
   it("does not publish or rebuild lifecycle state after disposal during watcher stabilization", async () => {
-    const stabilization = deferred();
-    const entered = deferred();
+    const stabilization = Promise.withResolvers();
+    const entered = Promise.withResolvers();
     documents.stabilizePaths = async () => {
       entered.resolve();
       await stabilization.promise;
@@ -225,8 +219,8 @@ describe("Workspace file-operation lifecycle coordination", () => {
       const newer = lifecycleExecutor();
       const operation = { kind: "create", path: filePath };
       const result = { status: "applied", effects: [operation] };
-      const entered = deferred();
-      const mayFinish = deferred();
+      const entered = Promise.withResolvers();
+      const mayFinish = Promise.withResolvers();
       const effects = mock.method(operations, "publishEffects");
       const executeNext = mock.fn(async () => {
         if (!beforeWill) newer.emitWill({ id: 1, operation });
@@ -309,8 +303,8 @@ describe("Workspace file-operation lifecycle coordination", () => {
       if (snapshots[0].operation === firstOperation) throw new Error("first coordination failed");
       return new Map();
     };
-    const firstCompletion = deferred();
-    const secondCompletion = deferred();
+    const firstCompletion = Promise.withResolvers();
+    const secondCompletion = Promise.withResolvers();
     const stepPlan = (id, operation, completion) => ({
       async executeNext() {
         executor.emitWill({ id, operation });

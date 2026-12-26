@@ -7,14 +7,6 @@ const crypto = require("node:crypto");
 const Manager = require("../../lib/language-server-manager");
 const ManagedServers = require("../../lib/managed-servers");
 
-const deferred = () => {
-  let resolve, reject;
-  const promise = new Promise((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-};
 const flush = async () => {
   for (let tick = 0; tick < 100; tick++) await Promise.resolve();
 };
@@ -24,7 +16,7 @@ const outcome = (promise) =>
     (error) => ({ error }),
   );
 // Abandoned work must settle promptly. Successful installations include real
-// disk transactions and use the normal Jasmine deadline instead.
+// disk transactions and use the test runner's normal timeout.
 const promptly = async (promise) => {
   let timer;
   try {
@@ -97,8 +89,8 @@ describe("managed installation ownership", () => {
   });
 
   it("queues uninstall behind the same adapter's in-progress installation", async () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     register(async (context) => {
       entered.resolve();
       await release.promise;
@@ -119,8 +111,8 @@ describe("managed installation ownership", () => {
   });
 
   it("serializes concurrent versions and keeps the last requested version", async () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     const versions = [];
     register(async (context) => {
       versions.push(context.version);
@@ -144,8 +136,8 @@ describe("managed installation ownership", () => {
   });
 
   it("does not block a different adapter behind a stuck installation hook", async () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     register(async (context) => {
       entered.resolve();
       await release.promise;
@@ -166,8 +158,8 @@ describe("managed installation ownership", () => {
   });
 
   it("checks an update against the installation left by its queued predecessor", async () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     const versions = [];
     const adapter = register(async (context) => {
       versions.push(context.version);
@@ -247,8 +239,8 @@ describe("managed installation ownership", () => {
   });
 
   it("continues the queue after an invalid staged installation fails validation", async () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     const adapter = register(async (context) => {
       if (context.version === "1.0.0") {
         entered.resolve();
@@ -268,8 +260,8 @@ describe("managed installation ownership", () => {
   });
 
   it("cancels a stuck update lookup without changing a healthy installation", async () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     let api;
     const adapter = register();
     await managed.install(adapter.id, { version: "1.0.0" });
@@ -297,8 +289,8 @@ describe("managed installation ownership", () => {
   });
 
   it("cancels a queued caller without entering its hook or disrupting its predecessor", async () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     const versions = [];
     register(async (context) => {
       versions.push(context.version);
@@ -326,9 +318,9 @@ describe("managed installation ownership", () => {
   });
 
   it("cancels a stuck hook and expires its download and status capabilities", async () => {
-    const entered = deferred();
-    const release = deferred();
-    const finished = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const finished = Promise.withResolvers();
     const lateErrors = [];
     let hookContext;
     const events = [];
@@ -379,8 +371,8 @@ describe("managed installation ownership", () => {
   });
 
   it("cancels a stuck descriptor download without writing its late response", async () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     const payload = Buffer.from("native server");
     const adapter = {
       id: "installation-test",
@@ -427,8 +419,8 @@ describe("managed installation ownership", () => {
   });
 
   it("retires an unregistered adapter's queued and active operations", async () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     const versions = [];
     const adapter = register(async (context) => {
       versions.push(context.version);
@@ -453,8 +445,8 @@ describe("managed installation ownership", () => {
   });
 
   it("lets a replacement adapter install without receiving the old hook's late effects", async () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     let oldApi;
     const retired = register(async ({ api, storagePath }) => {
       oldApi = api;
@@ -494,8 +486,8 @@ describe("managed installation ownership", () => {
   });
 
   it("aborts outstanding hooks and removes their staging when the manager deactivates", async () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     let context;
     register(async (next) => {
       context = next;
@@ -519,8 +511,8 @@ describe("managed installation ownership", () => {
   });
 
   it("can dispose repeatedly while cancelling both active and queued work", async () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     register(async () => {
       entered.resolve();
       await release.promise;

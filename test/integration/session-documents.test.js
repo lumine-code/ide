@@ -6,12 +6,6 @@ const { Range, TextBuffer } = require("lumine");
 const ServerSession = require("../../lib/server-session");
 const LanguageServerManager = require("../../lib/language-server-manager");
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((done) => (resolve = done));
-  return { promise, resolve };
-};
-
 describe("session document ownership", () => {
   let documents, session, editor, editors;
   const uri = "file:///session-documents/source.test";
@@ -142,8 +136,8 @@ describe("session document ownership", () => {
     mock.method(lumine.workspace, "getTextEditors", () => getTextEditorsResult);
     const manager = Object.create(LanguageServerManager.prototype);
     manager.attachEditor = (item) => documents.openEditor(item);
-    const writing = deferred();
-    const written = deferred();
+    const writing = Promise.withResolvers();
+    const written = Promise.withResolvers();
     session.connection.notify.mock.mockImplementation((method) => {
       if (method !== "textDocument/didOpen") return;
       writing.resolve();
@@ -199,7 +193,7 @@ describe("session document ownership", () => {
 
   it("cancels an unattached edit projection across None and resumes independently", async () => {
     const grammar = editor.getGrammar();
-    const previousProjection = deferred();
+    const previousProjection = Promise.withResolvers();
     mock.method(editor, "whenGrammarSettled", async () => true);
     const fresh = { text: "fresh", isCurrent: () => true };
     session.adapter.getDocumentProjection = mock.fn(
@@ -219,7 +213,7 @@ describe("session document ownership", () => {
 
   it("discards an old projection after None and an immediate grammar restore", async () => {
     const grammar = editor.getGrammar();
-    const previousProjection = deferred();
+    const previousProjection = Promise.withResolvers();
     mock.method(editor, "whenGrammarSettled", async () => true);
     session.adapter.getDocumentProjection = mock.fn(
       globalThis.mockResult.sequence([
@@ -282,7 +276,7 @@ describe("session document ownership", () => {
   });
 
   it("cancels an obsolete grammar wait before reopening the same URI", async () => {
-    const grammar = deferred();
+    const grammar = Promise.withResolvers();
     const settled = mock.method(editor, "whenGrammarSettled", () => grammar.promise);
     session.adapter.getDocumentProjection = mock.fn((item) => ({
       text: item.getText(),
@@ -302,7 +296,7 @@ describe("session document ownership", () => {
   });
 
   it("waits for didOpen before letting a second attachment complete", async () => {
-    const write = deferred();
+    const write = Promise.withResolvers();
     session.connection.notify.mock.mockImplementation(() => write.promise);
     const first = documents.openEditor(editor);
     let joined = false;
@@ -393,7 +387,7 @@ describe("session document ownership", () => {
     editors.push(split);
     const owner = diagnosticSession();
     const { manager } = owner;
-    const stale = deferred();
+    const stale = Promise.withResolvers();
     const request = mock.method(
       owner,
       "request",
@@ -575,8 +569,8 @@ describe("session document ownership", () => {
     const alias = buildEditor();
     alias.setText("new\nsource");
     await documents.openEditor(editor);
-    const writing = deferred();
-    const written = deferred();
+    const writing = Promise.withResolvers();
+    const written = Promise.withResolvers();
     session.connection.notify.mock.mockImplementation((method, params) => {
       if (method === "textDocument/didChange" && params.textDocument.version === 2) {
         writing.resolve();
@@ -701,8 +695,8 @@ describe("session document ownership", () => {
   });
 
   it("serializes temporary document callbacks and closes failures before the next open", async () => {
-    const work = deferred();
-    const started = deferred();
+    const work = Promise.withResolvers();
+    const started = Promise.withResolvers();
     const first = documents.withTemporaryDocument(
       { uri: `${uri}?temporary=1`, languageId: "test", text: "first" },
       async () => {
@@ -735,7 +729,7 @@ describe("session document ownership", () => {
   });
 
   it("refuses a temporary callback after its session generation was disposed", async () => {
-    const write = deferred();
+    const write = Promise.withResolvers();
     session.connection.notify.mock.mockImplementation(() => write.promise);
     const callback = mock.fn();
     const opening = documents.withTemporaryDocument(

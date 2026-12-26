@@ -7,14 +7,6 @@ const LanguageServerManager = require("../../lib/language-server-manager");
 const ServerSession = require("../../lib/server-session");
 const C = require("../../lib/converters");
 
-const deferred = () => {
-  let resolve, reject;
-  const promise = new Promise((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-};
 const flush = async () => {
   for (let tick = 0; tick < 80; tick++) await Promise.resolve();
 };
@@ -25,7 +17,7 @@ describe("project observation before language server scans", () => {
   const rootB = path.resolve("observation-project-b");
   const rootC = path.resolve("observation-project-c");
   const watch = (root) => {
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     pending.handle = { path: root };
     watches.set(root, pending);
     directories.set(root, { getPath: () => root });
@@ -177,7 +169,7 @@ describe("project observation before language server scans", () => {
   it("does not restart if readiness arrived before the delayed server resolution finished", async (t) => {
     using clock = useClock(t);
 
-    const resolved = deferred();
+    const resolved = Promise.withResolvers();
     adapter.resolveServer.mock.mockImplementation(() => resolved.promise);
     const starting = begin();
     await flush();
@@ -200,7 +192,7 @@ describe("project observation before language server scans", () => {
     ready(rootA);
     ready(rootC);
     const session = await afterGrace(clock, begin());
-    const settling = deferred();
+    const settling = Promise.withResolvers();
     session.ready = settling.promise;
     ready(rootB);
     await flush();
@@ -398,7 +390,7 @@ describe("project observation before language server scans", () => {
 
   it("arms and disposes shallow observation for a file directory outside any project", async () => {
     adapter.sessionScope = "file-directory";
-    const ready = deferred();
+    const ready = Promise.withResolvers();
     const watcher = {
       ready: ready.promise,
       onDidChange: mock.fn(),

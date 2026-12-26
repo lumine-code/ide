@@ -9,12 +9,6 @@ const flush = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((done) => (resolve = done));
-  return { promise, resolve };
-};
-
 const LEGEND = {
   tokenTypes: ["keyword", "variable", "string"],
   tokenModifiers: ["declaration", "deprecated"],
@@ -163,7 +157,7 @@ describe("SemanticTokensProvider", () => {
   });
 
   it("rejects an old classification when restore completes before the old RPC", async () => {
-    const previous = deferred();
+    const previous = Promise.withResolvers();
     let first = true;
     const session = makeSession(() => {
       if (first) {
@@ -229,7 +223,7 @@ describe("SemanticTokensProvider", () => {
   });
 
   it("can choose range before requesting full tokens and forwards its abort signal", async () => {
-    const reply = deferred();
+    const reply = Promise.withResolvers();
     const session = makeSession(() => reply.promise);
     provider = new SemanticTokensProvider(makeManager(session));
     const controller = new AbortController();
@@ -344,7 +338,7 @@ describe("SemanticTokensProvider", () => {
   });
 
   it("does not restore a delta cache from a full request overtaken by a range", async () => {
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     let fullAnswer = pending.promise;
     const session = makeSession((method) =>
       method === "textDocument/semanticTokens/range" ? { data: [] } : fullAnswer,
@@ -370,8 +364,8 @@ describe("SemanticTokensProvider", () => {
   });
 
   it("keeps the newest delta base when full requests finish in reverse order", async () => {
-    const first = deferred();
-    const second = deferred();
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
     let answer = first.promise;
     const session = makeSession(() => answer);
     provider = new SemanticTokensProvider(makeManager(session));
@@ -443,7 +437,7 @@ describe("SemanticTokensProvider", () => {
   });
 
   it("does not cache a response that was pending when the server requested a refresh", async () => {
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     let answer = pending.promise;
     const session = makeSession(() => answer);
     const manager = makeManager(session);
@@ -464,7 +458,7 @@ describe("SemanticTokensProvider", () => {
   });
 
   it("declines a pending range answer after the server invalidates its tokens", async () => {
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     const session = makeSession(() => pending.promise);
     const manager = makeManager(session);
     provider = new SemanticTokensProvider(manager);
@@ -478,7 +472,7 @@ describe("SemanticTokensProvider", () => {
 
   for (const mode of ["full", "range"]) {
     it(`expires an invalidated ${mode} request while session lookup is pending`, async () => {
-      const pending = deferred();
+      const pending = Promise.withResolvers();
       const session = makeSession(() => ({ data: [0, 0, 5, 0, 0], resultId: "outdated" }));
       const manager = makeManager(session);
       mock.method(manager, "activeSessionForFeature", () => pending.promise);

@@ -6,12 +6,6 @@ const DocumentMap = require("../../lib/document-map");
 const ServerSession = require("../../lib/server-session");
 const C = require("../../lib/converters");
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((done) => (resolve = done));
-  return { promise, resolve };
-};
-
 describe("server document file identities", () => {
   const lower = C.pathToUri(path.resolve("document-identities", "source.ts"));
   const upper = C.pathToUri(path.resolve("document-identities", "Source.ts"));
@@ -187,7 +181,7 @@ describe("shared language-server document ownership", () => {
   });
 
   it("rebuilds the projection after its opening owner closes during grammar readiness", async () => {
-    const grammar = deferred();
+    const grammar = Promise.withResolvers();
     mock.method(first, "whenGrammarSettled", () => grammar.promise);
     session.adapter.getDocumentProjection = (editor) => ({
       text: editor.getText(),
@@ -245,8 +239,8 @@ describe("shared language-server document ownership", () => {
   it("abandons an in-flight lookup when a different alias becomes the source", async () => {
     await session.openEditor(first);
     await session.openEditor(second);
-    const reply = deferred();
-    const started = deferred();
+    const reply = Promise.withResolvers();
+    const started = Promise.withResolvers();
     session.connection.request.mock.mockImplementation(() => {
       started.resolve();
       return reply.promise;

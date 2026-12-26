@@ -10,12 +10,6 @@ const ReferencesProvider = require("../../lib/references-provider");
 const requestForDocument = require("../../lib/document-request");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
 
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((done) => (resolve = done));
-  return { promise, resolve };
-};
-
 describe("Pending editor document readiness", () => {
   let manager, session, editor, editors, ready, adapter;
   const root = path.resolve("pending-document-readiness");
@@ -27,7 +21,7 @@ describe("Pending editor document readiness", () => {
     manager = new Manager();
     editors = [];
     editor = buildEditor(filePath);
-    ready = deferred();
+    ready = Promise.withResolvers();
     adapter = {
       id: "pending-readiness",
       displayName: "Pending Readiness",
@@ -71,7 +65,7 @@ describe("Pending editor document readiness", () => {
   }
 
   it("exposes the ready attachment while a different session is still starting", async () => {
-    const slow = deferred();
+    const slow = Promise.withResolvers();
     const starting = { adapter: { id: "slow" }, state: "starting", ready: slow.promise };
     const result = [starting, session];
     manager.sessionsForEditor.mock.mockImplementation(() => result);
@@ -205,8 +199,8 @@ describe("Pending editor document readiness", () => {
   });
 
   it("does not expose an attachment retired while its didOpen write was pending", async () => {
-    const write = deferred();
-    const writing = deferred();
+    const write = Promise.withResolvers();
+    const writing = Promise.withResolvers();
     session.connection.notify.mock.mockImplementation(() => {
       writing.resolve();
       return write.promise;

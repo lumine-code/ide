@@ -7,15 +7,6 @@ const Manager = require("../../lib/language-server-manager");
 const ManagedServers = require("../../lib/managed-servers");
 const ManagedServersView = require("../../lib/managed-servers-view");
 
-const deferred = () => {
-  let resolve, reject;
-  const promise = new Promise((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-};
-
 describe("managed installation view", () => {
   let manager, managed, scratch, storageRoot, adapter, view;
   beforeEach(async () => {
@@ -116,8 +107,8 @@ describe("managed installation view", () => {
 
   it("does not update a destroyed list when a version lookup settles late", async () => {
     await show();
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     adapter.latestServerVersion = async () => {
       entered.resolve();
       return release.promise;
@@ -135,7 +126,7 @@ describe("managed installation view", () => {
 
   it("does not report or render a removal failure after its list is destroyed", async () => {
     await show();
-    const release = deferred();
+    const release = Promise.withResolvers();
     mock.method(managed, "uninstall", () => release.promise);
     const entry = view.list.getItems()[0].entry;
     const removing = view.uninstall(entry);
@@ -152,7 +143,7 @@ describe("managed installation view", () => {
 
   it("does not render an installation result after its list is destroyed", async () => {
     await show();
-    const release = deferred();
+    const release = Promise.withResolvers();
     const work = mock.fn(() => release.promise);
     const installing = view.act(work, view.list.getItems()[0].entry);
     await view.destroy();
@@ -193,8 +184,8 @@ describe("installation notifications across package lifetimes", () => {
     fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   const installWithGate = () => {
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     let stage;
     main.provideIde().registerAdapter({
       id: "notification-lifetime-test",
