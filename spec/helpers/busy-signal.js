@@ -10,6 +10,9 @@ module.exports = () => {
     get created() {
       return created;
     },
+    get titles() {
+      return this.entries().map(({ title }) => title);
+    },
     entries() {
       return [...providers].flatMap((provider) => [...provider.messages.values()]);
     },

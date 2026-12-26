@@ -50,10 +50,7 @@ describe("IDE document commands in captured presentation contexts", () => {
     assert.equal(lumine.commands.canDispatch(button, "ide:expand-selection-range"), false);
     assert.equal(expand.mock.callCount(), 0);
     await lumine.commands.dispatch(second.getElement(), "ide:expand-selection-range");
-    assert.deepEqual(
-      expand.mock.calls.map((call) => call.arguments),
-      [[second]],
-    );
+    assert.deepEqual(globalThis.callArgs(expand), [[second]]);
     assert.equal(lumine.workspace.getActiveTextEditor(), first);
   });
 

@@ -1,6 +1,5 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const path = require("path");
 const { CompositeDisposable, Emitter, TextBuffer } = require("lumine");
 const ProjectDiagnostics = require("../../lib/project-diagnostics");
@@ -90,11 +89,7 @@ describe("manual project diagnostics", () => {
   it("keeps open-file findings until the server actually publishes", () => {
     const findings = [message(filePath)];
     coordinator.setAllMessages(findings, { showProjectView: true });
-    assert.ok(
-      delegate.setAllMessages.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [findings, { showProjectView: true }]),
-      ),
-    );
+    globalThis.assertCalledWith(delegate.setAllMessages, findings, { showProjectView: true });
   });
 
   it("withdraws cached scan results for None and restores them when its grammar returns", async () => {
@@ -130,10 +125,7 @@ describe("manual project diagnostics", () => {
     editor = split;
     manager.editorForDiagnosticUri = mock.fn(() => split);
     coordinator.setAllMessages(findings);
-    assert.deepEqual(
-      manager.editorForDiagnosticUri.mock.calls.map((call) => call.arguments),
-      [[session, uri]],
-    );
+    assert.deepEqual(globalThis.callArgs(manager.editorForDiagnosticUri), [[session, uri]]);
     assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], []);
   });
 

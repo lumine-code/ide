@@ -305,10 +305,7 @@ describe("feature switches", () => {
       callbacks.capabilities({ session });
       await Promise.resolve();
 
-      assert.deepEqual(
-        invalidate.mock.calls.map((call) => call.arguments),
-        [[{ editor }]],
-      );
+      assert.deepEqual(globalThis.callArgs(invalidate), [[{ editor }]]);
       assert.ok(
         !invalidate.mock.calls.some((call) =>
           isDeepStrictEqual(call.arguments, [{ editor: otherEditor }]),

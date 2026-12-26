@@ -1333,10 +1333,7 @@ describe("NotebookDocuments against a fake server", () => {
     );
 
     assert.equal(result.applied, true, JSON.stringify(result));
-    assert.deepEqual(
-      materialize.mock.calls.map((call) => call.arguments),
-      [["deferred"]],
-    );
+    assert.deepEqual(globalThis.callArgs(materialize), [["deferred"]]);
     assert.equal(document.editor.getText(), "renamed\n");
   });
 

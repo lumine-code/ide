@@ -388,10 +388,9 @@ describe("ide linter registry lifecycle", () => {
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(convert.mock.callCount(), 0);
-    assert.deepEqual(
-      service.delegates[0].setMessages.mock.calls.map((call) => call.arguments),
-      [[path.resolve("main.sample"), [], { omittedCount: 0 }]],
-    );
+    assert.deepEqual(globalThis.callArgs(service.delegates[0].setMessages), [
+      [path.resolve("main.sample"), [], { omittedCount: 0 }],
+    ]);
     assert.equal(main.manager.allDiagnostics()[0].diagnostics[0].message, "latest");
 
     main.manager.emitter.emit("did-change-features", { adapter });

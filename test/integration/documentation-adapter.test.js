@@ -73,14 +73,10 @@ describe("adapter-owned documentation code blocks", () => {
       blocks.map(({ text }) => text),
       [pythonText, otherText],
     );
-    assert.deepEqual(
-      python.getDocumentationCodeBlockProjection.mock.calls.map((call) => call.arguments),
-      [[blocks[0]]],
-    );
-    assert.deepEqual(
-      other.getDocumentationCodeBlockProjection.mock.calls.map((call) => call.arguments),
-      [[blocks[1]]],
-    );
+    assert.deepEqual(globalThis.callArgs(python.getDocumentationCodeBlockProjection), [
+      [blocks[0]],
+    ]);
+    assert.deepEqual(globalThis.callArgs(other.getDocumentationCodeBlockProjection), [[blocks[1]]]);
   });
 
   it("does not claim another adapter's unlabeled block when it has no hook", async () => {
@@ -91,10 +87,9 @@ describe("adapter-owned documentation code blocks", () => {
     );
 
     const blocks = await renderBlocks(result.contents.value, result.contents.renderCodeBlock);
-    assert.deepEqual(
-      python.getDocumentationCodeBlockProjection.mock.calls.map((call) => call.arguments),
-      [[blocks[0]]],
-    );
+    assert.deepEqual(globalThis.callArgs(python.getDocumentationCodeBlockProjection), [
+      [blocks[0]],
+    ]);
     assert.equal(blocks.length, 2);
   });
 
@@ -147,10 +142,9 @@ describe("adapter-owned documentation code blocks", () => {
     const blocks = await renderBlocks(result.contents.value, result.contents.renderCodeBlock);
     assert.equal(blocks.length, 2);
     assert.equal(absent.getDocumentationCodeBlockProjection.mock.callCount(), 0);
-    assert.deepEqual(
-      python.getDocumentationCodeBlockProjection.mock.calls.map((call) => call.arguments),
-      [[blocks[1]]],
-    );
+    assert.deepEqual(globalThis.callArgs(python.getDocumentationCodeBlockProjection), [
+      [blocks[1]],
+    ]);
   });
 
   it("uses each completion's own adapter before and after resolving its documentation", async () => {
@@ -187,12 +181,10 @@ describe("adapter-owned documentation code blocks", () => {
         resolved.descriptionMarkdown,
         resolved.descriptionCodeBlockRenderer,
       );
-      assert.deepEqual(
-        adapters[index].getDocumentationCodeBlockProjection.mock.calls.map(
-          (call) => call.arguments,
-        ),
-        [[initialBlocks[0]], [resolvedBlocks[0]]],
-      );
+      assert.deepEqual(globalThis.callArgs(adapters[index].getDocumentationCodeBlockProjection), [
+        [initialBlocks[0]],
+        [resolvedBlocks[0]],
+      ]);
       assert.equal(sessions[index].request.mock.calls[0].arguments[0], "completionItem/resolve");
     }
     assert.equal(adapters[0].getDocumentationCodeBlockProjection.mock.callCount(), 2);
@@ -215,11 +207,7 @@ describe("adapter-owned documentation code blocks", () => {
     });
 
     await Promise.resolve();
-    assert.ok(
-      adapter.getDocumentationCodeBlockProjection.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [block]),
-      ),
-    );
+    globalThis.assertCalledWith(adapter.getDocumentationCodeBlockProjection, block);
     assert.equal(completed, false);
     settle(null);
     assert.equal(await rendering, null);
@@ -239,11 +227,7 @@ describe("adapter-owned documentation code blocks", () => {
 
       const renderer = createDocumentationCodeBlockRenderer(adapter);
       assert.equal(await renderer(block), null);
-      assert.ok(
-        adapter.getDocumentationCodeBlockProjection.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [block]),
-        ),
-      );
+      globalThis.assertCalledWith(adapter.getDocumentationCodeBlockProjection, block);
     }
     assert.equal(build.mock.callCount(), 0);
   });

@@ -94,9 +94,7 @@ describe("shared language-server document ownership", () => {
   }
   const uriFor = (editor) => C.pathToUri(editor.getPath());
   const messages = (method) =>
-    session.connection.notify.mock.calls
-      .map((call) => call.arguments)
-      .filter(([name]) => name === method);
+    globalThis.callArgs(session.connection.notify).filter(([name]) => name === method);
   const references = (editor, extra = {}) =>
     session.request(
       "textDocument/references",
@@ -221,9 +219,7 @@ describe("shared language-server document ownership", () => {
     second.setText("const alias = 2;");
     const document = session.documents.get(uriFor(second));
     await session.documentSync.saveDocument(document, { includeText: true });
-    const methods = session.connection.notify.mock.calls
-      .map((call) => call.arguments)
-      .map(([method]) => method);
+    const methods = globalThis.callArgs(session.connection.notify).map(([method]) => method);
     assert.deepEqual(methods, [
       "textDocument/didOpen",
       "textDocument/didChange",

@@ -628,8 +628,7 @@ describe("AST document projections", () => {
         ],
         value,
       );
-    const requests = (method) =>
-      wire.mock.calls.map((call) => call.arguments).filter((args) => args[0] === method);
+    const requests = (method) => globalThis.callArgs(wire).filter((args) => args[0] === method);
     return { provider, item, complete, append, requests };
   }
   it("reuses complete identity suggestions with fresh resolve geometry while a prefix grows", async () => {

@@ -63,30 +63,20 @@ describe("synchronized document requests", () => {
     ready.resolve();
     const response = await pending;
     const signal = session.request.mock.calls.at(-1).arguments[2].signal;
-    assert.ok(
-      manager.activeSessionsForEditor.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          editor,
-          {
-            adapterId: "selected",
-            signal,
-          },
-        ]),
-      ),
-    );
+    globalThis.assertCalledWith(manager.activeSessionsForEditor, editor, {
+      adapterId: "selected",
+      signal,
+    });
     assert.equal(signal.aborted, false);
     assert.equal(typeof signal.addEventListener, "function");
-    assert.ok(
-      session.request.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          "workspace/executeCommand",
-          {
-            command: "expand",
-            arguments: [{ uri: "untitled:current", version: 4 }],
-          },
-          { signal, editor },
-        ]),
-      ),
+    globalThis.assertCalledWith(
+      session.request,
+      "workspace/executeCommand",
+      {
+        command: "expand",
+        arguments: [{ uri: "untitled:current", version: 4 }],
+      },
+      { signal, editor },
     );
     assert.deepEqual(response.document, { uri: "untitled:current", version: 4, text: "current" });
     assert.equal(editor.getText.mock.callCount(), 1);

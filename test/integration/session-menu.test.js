@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
 
 describe("ide session menu", () => {
@@ -211,9 +210,7 @@ describe("ide session menu", () => {
       assert.equal(menu.serverList.getItemCount(), 1);
 
       assert.equal((await menu.serverList.confirmSelection()).status, "success");
-      assert.ok(
-        menu.showDetails.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [session])),
-      );
+      globalThis.assertCalledWith(menu.showDetails, session);
     });
 
     it("shows the details as a flow step named after the server", async () => {
@@ -364,27 +361,17 @@ describe("ide session menu", () => {
       await menu.serverList.selectIndex(1);
 
       assert.equal((await menu.serverList.runAction("ide:restart-server")).status, "success");
-      assert.ok(
-        main.manager.restart.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [second])),
-      );
+      globalThis.assertCalledWith(main.manager.restart, second);
 
       const disconnectResult = Promise.resolve();
       mock.method(main.manager, "disconnect", () => disconnectResult);
       assert.equal((await menu.serverList.runAction("ide:stop-server")).status, "success");
-      assert.ok(
-        main.manager.disconnect.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [second]),
-        ),
-      );
+      globalThis.assertCalledWith(main.manager.disconnect, second);
 
       const showLogForAdapterResult = Promise.resolve();
       mock.method(main, "showLogForAdapter", () => showLogForAdapterResult);
       assert.equal((await menu.serverList.runAction("ide:show-server-log")).status, "success");
-      assert.ok(
-        main.showLogForAdapter.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, ["zeta"]),
-        ),
-      );
+      globalThis.assertCalledWith(main.showLogForAdapter, "zeta");
     });
 
     it("keeps the list open and reports a failure where the row still is", async () => {

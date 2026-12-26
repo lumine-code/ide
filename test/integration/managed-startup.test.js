@@ -59,7 +59,7 @@ describe("managed server registration", () => {
     const installed = { version: "1.0.0", modulePath: "/installed/server.js" };
     mock.method(managed.store, "read", () => installed);
     assert.equal(managed.installFor(adapter), installed);
-    assert.deepEqual(structuredClone(managed.store.read.mock.calls.map((call) => call.arguments)), [
+    assert.deepEqual(structuredClone(globalThis.callArgs(managed.store.read)), [
       ["ide-test", { allowEmptyPayload: false }],
     ]);
     assert.equal(sourceLoads, 0);

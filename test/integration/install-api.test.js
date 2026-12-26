@@ -116,7 +116,7 @@ describe("InstallApi", () => {
       await assert.rejects(api.latestGithubRelease("example/tool"), { message: /404/ });
     });
 
-    it("reads the installed npm version, and null when there is none", async () => {
+    it("reads the installed npm version, and null when there is none", () => {
       const directory = path.join(scratch, "inst");
       const manifest = path.join(directory, "node_modules", "thing", "package.json");
       fs.mkdirSync(path.dirname(manifest), { recursive: true });
@@ -337,7 +337,7 @@ describe("InstallApi", () => {
       assert.deepEqual(seen, ["waiting", "checking", "downloading", "installing", null]);
     });
 
-    it("lists a hook-based adapter beside the descriptor ones", async () => {
+    it("lists a hook-based adapter beside the descriptor ones", () => {
       const hooked = withHook(async () => ({ version: "1", binary: "x" }));
       assert.ok(managed.adapters().includes(hooked));
       assert.partialDeepStrictEqual(managed.describe(hooked), {

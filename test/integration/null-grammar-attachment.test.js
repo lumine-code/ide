@@ -94,8 +94,8 @@ describe("language server attachment across None", () => {
     assert.equal(manager.reportStartFailure.mock.callCount(), 0);
     assert.equal([...documents.items.values()][0].projection.text, "fresh");
     assert.equal(
-      session.connection.notify.mock.calls
-        .map((call) => call.arguments)
+      globalThis
+        .callArgs(session.connection.notify)
         .filter(([method]) => method === "textDocument/didOpen").length,
       1,
     );
@@ -131,8 +131,8 @@ describe("language server attachment across None", () => {
     assert.deepEqual(await previous, []);
     assert.deepEqual(await resumed, [session]);
     assert.equal(
-      session.connection.notify.mock.calls
-        .map((call) => call.arguments)
+      globalThis
+        .callArgs(session.connection.notify)
         .filter(([method]) => method === "textDocument/didOpen").length,
       1,
     );

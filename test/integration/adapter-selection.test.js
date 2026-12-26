@@ -1,6 +1,5 @@
 const { describe, it, mock, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { selectAdapters } = require("../../lib/adapter-selection");
@@ -220,9 +219,7 @@ describe("exclusive adapter controller lifecycle", () => {
       subscription = manager.onDidPublishDiagnostics((report) => reports.push(report));
     manager.registerAdapter(b);
     assert.equal(session.state, "running");
-    assert.ok(
-      session.detachEditor.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [shared])),
-    );
+    globalThis.assertCalledWith(session.detachEditor, shared);
     assert.deepEqual(manager.diagnosticsFor(session, uri), []);
     assert.equal(
       reports.some((report) => report.uri === uri && report.diagnostics.length === 0),

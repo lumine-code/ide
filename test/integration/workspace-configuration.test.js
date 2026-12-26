@@ -35,10 +35,7 @@ describe("adapter workspace configuration", () => {
       ),
       [{ enabled: true, size: 2 }, 2, null],
     );
-    assert.deepEqual(
-      getSettings.mock.calls.map((call) => call.arguments),
-      [[context]],
-    );
+    assert.deepEqual(globalThis.callArgs(getSettings), [[context]]);
   });
 
   it("lets an override answer aliases and resources without falling back to editor config", async () => {

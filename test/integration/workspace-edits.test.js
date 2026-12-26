@@ -90,19 +90,16 @@ describe("Workspace edit target lifetimes", () => {
     const result = await manager.applyWorkspaceEditDetailed({ documentChanges: [deleteChange()] });
 
     assert.equal(result.applied, true);
-    assert.deepEqual(
-      warning.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(warning), [
       [
-        [
-          "A file operation left recovery paths",
-          {
-            detail: cleanupPaths.join("\n"),
-            detailCollapsed: true,
-            dismissable: true,
-          },
-        ],
+        "A file operation left recovery paths",
+        {
+          detail: cleanupPaths.join("\n"),
+          detailCollapsed: true,
+          dismissable: true,
+        },
       ],
-    );
+    ]);
   });
 
   for (const replace of [false, true]) {

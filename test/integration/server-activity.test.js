@@ -148,11 +148,7 @@ describe("Language server activity", () => {
     });
     signal.entries()[0].options.onDidClick();
     await Promise.resolve();
-    assert.ok(
-      activity.onError.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [session, error]),
-      ),
-    );
+    globalThis.assertCalledWith(activity.onError, session, error);
     assert.equal(signal.entries().length, 1);
   });
 
@@ -253,11 +249,7 @@ describe("Language server progress adapter", () => {
   it("routes cancellable server work to work-done cancellation", () => {
     send(manager, progress(session, 0, { kind: "begin", title: "Indexing", cancellable: true }));
     signal.entries()[0].options.onDidClick();
-    assert.ok(
-      session.notify.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, ["window/workDoneProgress/cancel", { token: 0 }]),
-      ),
-    );
+    globalThis.assertCalledWith(session.notify, "window/workDoneProgress/cancel", { token: 0 });
     assert.equal(signal.entries().length, 1);
   });
 

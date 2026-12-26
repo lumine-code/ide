@@ -38,10 +38,7 @@ describe("language-server document reveals", () => {
       assert.equal(editor.getSelectedText(), "eco");
       assert.deepEqual(requests.at(-1).options.mode, [25, 75]);
       if (kind === "file")
-        assert.deepEqual(
-          open.mock.calls.map((call) => call.arguments),
-          [[__filename, { activateItem: false }]],
-        );
+        assert.deepEqual(globalThis.callArgs(open), [[__filename, { activateItem: false }]]);
       else assert.equal(open.mock.callCount(), 0);
     });
   }
@@ -104,29 +101,25 @@ describe("language-server document reveals", () => {
 
     it("only activates the pane that actually holds the opened item", async () => {
       const opening = manager.showDocument(params, navigation);
-      assert.deepEqual(
-        open.mock.calls.map((call) => call.arguments),
+      assert.deepEqual(globalThis.callArgs(open), [
         [
-          [
-            __filename,
-            {
-              pane: documentPane,
-              activateItem: false,
-              activatePane: false,
-              preservePending: true,
-            },
-          ],
+          __filename,
+          {
+            pane: documentPane,
+            activateItem: false,
+            activatePane: false,
+            preservePending: true,
+          },
         ],
-      );
+      ]);
       assert.equal(resultPane.activateItem.mock.callCount(), 0);
       opened.resolve(editor);
 
       assert.deepEqual(await opening, { success: true });
       assert.equal(editor.getSelectedText(), "eco");
-      assert.deepEqual(
-        resultPane.activateItem.mock.calls.map((call) => call.arguments),
-        [[editor, { activatePane: true }]],
-      );
+      assert.deepEqual(globalThis.callArgs(resultPane.activateItem), [
+        [editor, { activatePane: true }],
+      ]);
     });
 
     for (const [label, changeFocus] of [

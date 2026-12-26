@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 describe("IDE status action menu", () => {
   let main, view, lease;
   beforeEach(async () => {
@@ -33,10 +32,6 @@ describe("IDE status action menu", () => {
     view.element.dispatchEvent(new MouseEvent("click", { button: 2 }));
     assert.equal(dispatch.mock.callCount(), 0);
     view.element.click();
-    assert.ok(
-      dispatch.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [view.element, "ide:servers"]),
-      ),
-    );
+    globalThis.assertCalledWith(dispatch, view.element, "ide:servers");
   });
 });

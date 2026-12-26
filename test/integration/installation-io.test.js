@@ -276,17 +276,14 @@ describe("Installation I/O ownership", () => {
       if (closeBeforeVerification) child.emit("close", null, "SIGKILL");
       await sleep(0);
       assert.equal(settled, false);
-      assert.deepEqual(
-        terminateProcess.mock.calls.map((call) => call.arguments),
+      assert.deepEqual(globalThis.callArgs(terminateProcess), [
         [
-          [
-            child,
-            {
-              scope: windows ? "tree" : "group",
-            },
-          ],
+          child,
+          {
+            scope: windows ? "tree" : "group",
+          },
         ],
-      );
+      ]);
 
       retirement.resolve({ exited: true, verified: true, error: null });
       await assert.rejects(within(pending, "verified npm retirement"), (actualError) =>
@@ -388,7 +385,7 @@ describe("Installation I/O ownership", () => {
       { signal: owner.signal, setStatus: status },
     );
     api.setServerInstallationStatus("installing");
-    assert.ok(status.mock.calls.some((call) => isDeepStrictEqual(call.arguments, ["installing"])));
+    globalThis.assertCalledWith(status, "installing");
     assert.equal(managed.setInstallationStatus.mock.callCount(), 0);
   });
 
@@ -658,7 +655,7 @@ describe("Installation I/O ownership", () => {
       owner.abort(reason);
       await assert.rejects(pending, (actualError) => isDeepStrictEqual(actualError, reason));
       assert.equal(
-        stat.mock.calls.map((call) => call.arguments).some(([filename]) => filename === archive),
+        globalThis.callArgs(stat).some(([filename]) => filename === archive),
         false,
       );
       assert.equal(fs.existsSync(target), false);

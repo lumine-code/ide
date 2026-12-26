@@ -477,9 +477,7 @@ describe("ReferencesProvider", () => {
       assert.equal(result.symbolName, name);
       assert.ok(read.mock.callCount() > 2);
       assert.equal(
-        read.mock.calls
-          .map((call) => call.arguments)
-          .every(([[[, start], [, end]]]) => end - start <= 256),
+        globalThis.callArgs(read).every(([[[, start], [, end]]]) => end - start <= 256),
         true,
       );
     } finally {
@@ -810,9 +808,7 @@ describe("RefactorProvider", () => {
       });
       assert.equal(read.mock.callCount(), 2);
       assert.equal(
-        read.mock.calls
-          .map((call) => call.arguments)
-          .every(([[[, start], [, end]]]) => end - start <= 256),
+        globalThis.callArgs(read).every(([[[, start], [, end]]]) => end - start <= 256),
         true,
       );
     } finally {

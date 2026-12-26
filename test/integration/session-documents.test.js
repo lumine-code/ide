@@ -1,6 +1,5 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const SessionDocuments = require("../../lib/session-documents");
 const C = require("../../lib/converters");
 const { Range, TextBuffer } = require("lumine");
@@ -71,9 +70,7 @@ describe("session document ownership", () => {
   }
 
   const messages = (method) =>
-    session.connection.notify.mock.calls
-      .map((call) => call.arguments)
-      .filter(([name]) => name === method);
+    globalThis.callArgs(session.connection.notify).filter(([name]) => name === method);
 
   it("does not transfer null-grammar text and closes a live document when None is selected", async () => {
     const grammar = editor.getGrammar();
@@ -427,10 +424,7 @@ describe("session document ownership", () => {
       owner.scheduleDiagnostics.mock.resetCalls();
       await owner.openEditor(alias);
       assert.equal(signal.aborted, true);
-      assert.deepEqual(
-        owner.scheduleDiagnostics.mock.calls.map((call) => call.arguments),
-        [[document, 0]],
-      );
+      assert.deepEqual(globalThis.callArgs(owner.scheduleDiagnostics), [[document, 0]]);
       assert.equal(document.diagnosticResultId, undefined);
       stale.resolve({ kind: "full", resultId: "obsolete", items: [finding] });
       await previous;
@@ -703,15 +697,12 @@ describe("session document ownership", () => {
 
     assert.equal(session.connection.notify.mock.callCount(), 0);
     assert.equal(documents.items.size, 0);
-    assert.ok(
-      session.clearDiagnosticReportsForUri.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [uri]),
-      ),
-    );
-    assert.ok(
-      session.manager.publishDiagnostics.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [session, { uri, diagnostics: [] }, true]),
-      ),
+    globalThis.assertCalledWith(session.clearDiagnosticReportsForUri, uri);
+    globalThis.assertCalledWith(
+      session.manager.publishDiagnostics,
+      session,
+      { uri, diagnostics: [] },
+      true,
     );
   });
 
@@ -737,7 +728,7 @@ describe("session document ownership", () => {
     await failed;
     assert.equal(await second, "result");
     assert.deepEqual(
-      session.connection.notify.mock.calls.map((call) => call.arguments).map(([method]) => method),
+      globalThis.callArgs(session.connection.notify).map(([method]) => method),
       [
         "textDocument/didOpen",
         "textDocument/didClose",

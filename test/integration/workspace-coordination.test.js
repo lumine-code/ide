@@ -255,19 +255,12 @@ describe("Workspace file-operation lifecycle coordination", () => {
 
       await assert.rejects(pending, { message: "File operation service became unavailable." });
       assert.equal(executeNext.mock.callCount(), 1);
-      assert.deepEqual(
-        effects.mock.calls.map((call) => call.arguments),
-        [[result.effects, { suppressProjectEvents: false }]],
-      );
+      assert.deepEqual(globalThis.callArgs(effects), [
+        [result.effects, { suppressProjectEvents: false }],
+      ]);
       const token = documents.suppressPathChanges.mock.calls.at(-1).arguments[1];
-      assert.deepEqual(
-        documents.reattachPaths.mock.calls.map((call) => call.arguments),
-        [[token]],
-      );
-      assert.deepEqual(
-        documents.releasePaths.mock.calls.map((call) => call.arguments),
-        [[token]],
-      );
+      assert.deepEqual(globalThis.callArgs(documents.reattachPaths), [[token]]);
+      assert.deepEqual(globalThis.callArgs(documents.releasePaths), [[token]]);
       assert.equal(operations.executionGates.size, 0);
       assert.deepEqual(operations.executionRequests, []);
       assert.equal(newer.will.size, 0);

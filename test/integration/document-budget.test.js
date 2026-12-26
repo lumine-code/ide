@@ -20,9 +20,7 @@ describe("language-server document allocation budgets", () => {
     for (let i = 0; i < 40; i++) await Promise.resolve();
   };
   const messages = (method) =>
-    session.connection.notify.mock.calls
-      .map((call) => call.arguments)
-      .filter(([name]) => name === method);
+    globalThis.callArgs(session.connection.notify).filter(([name]) => name === method);
 
   beforeEach(async () => {
     const grammar = await lumine.packages.activatePackage("language-text");
@@ -145,14 +143,9 @@ describe("language-server document allocation budgets", () => {
 
       withinBudget.mock.mockImplementation(() => false);
       split.setText("outside budget");
+      assert.deepEqual(globalThis.callArgs(refresh), [[original], [split]]);
       assert.deepEqual(
-        refresh.mock.calls.map((call) => call.arguments),
-        [[original], [split]],
-      );
-      assert.deepEqual(
-        availability.mock.calls
-          .map((call) => call.arguments)
-          .map(([event]) => [event.editor, event.available]),
+        globalThis.callArgs(availability).map(([event]) => [event.editor, event.available]),
         [
           [original, false],
           [split, false],
@@ -165,10 +158,7 @@ describe("language-server document allocation budgets", () => {
 
       withinBudget.mock.mockImplementation(() => true);
       split.setText("back within budget");
-      assert.deepEqual(
-        refresh.mock.calls.map((call) => call.arguments),
-        [[split]],
-      );
+      assert.deepEqual(globalThis.callArgs(refresh), [[split]]);
       assert.equal(availability.mock.callCount(), 1);
       assert.equal(availability.mock.calls[0].arguments[0].editor, split);
       assert.equal(availability.mock.calls[0].arguments[0].available, true);
@@ -192,14 +182,8 @@ describe("language-server document allocation budgets", () => {
     try {
       editor.destroy();
       assert.equal(manager.publishDiagnostics(session, { uri, diagnostics: [] }), true);
-      assert.deepEqual(
-        resolve.mock.calls.map((call) => call.arguments),
-        [[session, uri]],
-      );
-      assert.deepEqual(
-        select.mock.calls.map((call) => call.arguments),
-        [[session.adapter, split]],
-      );
+      assert.deepEqual(globalThis.callArgs(resolve), [[session, uri]]);
+      assert.deepEqual(globalThis.callArgs(select), [[session.adapter, split]]);
       split.destroy();
       assert.equal(manager.publishDiagnostics(session, { uri, diagnostics: [] }), false);
     } finally {
@@ -223,10 +207,7 @@ describe("language-server document allocation budgets", () => {
     });
 
     assert.equal(manager.editorForDiagnosticUri(session, C.pathToUri(filePath)), target);
-    assert.deepEqual(
-      lookup.mock.calls.map((call) => call.arguments),
-      [[filePath]],
-    );
+    assert.deepEqual(globalThis.callArgs(lookup), [[filePath]]);
     assert.equal(scan.mock.callCount(), 0);
   });
 
@@ -516,14 +497,8 @@ describe("language-server document allocation budgets", () => {
     assert.equal(current(), true);
     lumine.config.set(Budget.SETTING, 1);
     assert.equal(current(), false);
-    assert.ok(
-      provider.invalidateEditor.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [editor]),
-      ),
-    );
-    assert.ok(
-      invalidate.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [{ editor }])),
-    );
+    globalThis.assertCalledWith(provider.invalidateEditor, editor);
+    globalThis.assertCalledWith(invalidate, { editor });
     assert.equal(read.mock.callCount(), 0);
     read.mock.restore();
     lumine.config.set(Budget.SETTING, 2);

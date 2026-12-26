@@ -137,25 +137,19 @@ describe("Pending editor document readiness", () => {
     const [result] = await Promise.all([live, hover, reference, document]);
 
     assert.equal(result.contents.value, "ready help");
-    assert.deepEqual(
-      session.openEditor.mock.calls.map((call) => call.arguments),
-      [[editor]],
-    );
+    assert.deepEqual(globalThis.callArgs(session.openEditor), [[editor]]);
     assert.equal(session.connection.notify.mock.callCount(), 1);
     assert.equal(session.connection.notify.mock.calls[0].arguments[0], "textDocument/didOpen");
-    assert.deepEqual(
-      session.request.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(session.request), [
       [
-        [
-          "textDocument/hover",
-          {
-            textDocument: { uri: manager.uriForEditor(editor) },
-            position: { line: 0, character: 0 },
-          },
-          { signal: liveController.signal },
-        ],
+        "textDocument/hover",
+        {
+          textDocument: { uri: manager.uriForEditor(editor) },
+          position: { line: 0, character: 0 },
+        },
+        { signal: liveController.signal },
       ],
-    );
+    ]);
     assert.equal(manager.emitter.listenerCountForEventName(availability), 0);
   });
 
@@ -174,22 +168,19 @@ describe("Pending editor document readiness", () => {
       session.documents.get(C.uriKey(manager.uriForEditor(replacement))).editor,
       replacement,
     );
-    assert.deepEqual(
-      session.connection.notify.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(session.connection.notify), [
       [
-        [
-          "textDocument/didOpen",
-          {
-            textDocument: {
-              uri: manager.uriForEditor(replacement),
-              languageId: "typescript",
-              version: 1,
-              text: replacement.getText(),
-            },
+        "textDocument/didOpen",
+        {
+          textDocument: {
+            uri: manager.uriForEditor(replacement),
+            languageId: "typescript",
+            version: 1,
+            text: replacement.getText(),
           },
-        ],
+        },
       ],
-    );
+    ]);
   });
 
   it("does not attach a different URI after startup finishes", async () => {

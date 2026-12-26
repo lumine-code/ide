@@ -81,10 +81,7 @@ describe("project observation before language server scans", () => {
     await flush();
     assert.equal(adapter.resolveServer.mock.callCount(), 0);
     assert.equal(start.mock.callCount(), 0);
-    assert.deepEqual(
-      lumine.project.getWatcherPromise.mock.calls.map((call) => call.arguments),
-      [[rootA]],
-    );
+    assert.deepEqual(globalThis.callArgs(lumine.project.getWatcherPromise), [[rootA]]);
     ready(rootA);
     const session = await starting;
     await session.ready;
@@ -136,10 +133,7 @@ describe("project observation before language server scans", () => {
     ready(rootA);
     ready(rootB);
     await flush();
-    assert.deepEqual(
-      restart.mock.calls.map((call) => call.arguments),
-      [[session]],
-    );
+    assert.deepEqual(globalThis.callArgs(restart), [[session]]);
     await restart.mock.calls.at(-1).result;
     assert.equal(start.mock.callCount(), 2);
   });
@@ -178,10 +172,7 @@ describe("project observation before language server scans", () => {
     await manager.projectPathsChanged();
     settling.resolve();
     await flush();
-    assert.deepEqual(
-      restart.mock.calls.map((call) => call.arguments),
-      [[session]],
-    );
+    assert.deepEqual(globalThis.callArgs(restart), [[session]]);
     await restart.mock.calls.at(-1).result;
   });
 
@@ -314,10 +305,7 @@ describe("project observation before language server scans", () => {
     assert.equal(notify.mock.callCount(), 1);
     ready(rootB);
     await flush();
-    assert.deepEqual(
-      restart.mock.calls.map((call) => call.arguments),
-      [[session]],
-    );
+    assert.deepEqual(globalThis.callArgs(restart), [[session]]);
     await restart.mock.calls.at(-1).result;
   });
 
@@ -365,13 +353,10 @@ describe("project observation before language server scans", () => {
     await manager.projectPathsChanged();
     assert.equal(manager.sessionForRoute(adapter, rootA), first);
     assert.equal(manager.sessionForRoute(adapter, child), second);
-    assert.deepEqual(
-      observe.mock.calls.map((call) => call.arguments),
-      [
-        [rootA, { recursive: false }],
-        [child, { recursive: false }],
-      ],
-    );
+    assert.deepEqual(globalThis.callArgs(observe), [
+      [rootA, { recursive: false }],
+      [child, { recursive: false }],
+    ]);
     assert.equal(notify.mock.callCount(), 0);
   });
 
@@ -388,17 +373,14 @@ describe("project observation before language server scans", () => {
     mock.method(lumine.fileWatchClient, "watchDirectory", () => watcher);
     const starting = manager.ensureSession(adapter, rootB);
     await flush();
-    assert.deepEqual(
-      lumine.fileWatchClient.watchDirectory.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(lumine.fileWatchClient.watchDirectory), [
       [
-        [
-          rootB,
-          {
-            recursive: false,
-          },
-        ],
+        rootB,
+        {
+          recursive: false,
+        },
       ],
-    );
+    ]);
     assert.equal(start.mock.callCount(), 0);
     ready.resolve();
     const session = await starting;
@@ -407,10 +389,7 @@ describe("project observation before language server scans", () => {
     const events = [{ path: path.join(rootB, "a.test"), action: "created" }];
     mock.method(manager.fileOperations, "routeEvents", () => {});
     watcher.onDidChange.mock.calls.at(-1).arguments[0](events);
-    assert.deepEqual(
-      manager.fileOperations.routeEvents.mock.calls.map((call) => call.arguments),
-      [[events]],
-    );
+    assert.deepEqual(globalThis.callArgs(manager.fileOperations.routeEvents), [[events]]);
     await manager.reclaim(session);
     assert.equal(watcher.dispose.mock.callCount(), 1);
   });

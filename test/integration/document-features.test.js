@@ -90,10 +90,7 @@ describe("DocumentFeatures", () => {
       (method) => {
         if (method === "textDocument/documentLink") return [source];
         if (method === "documentLink/resolve") {
-          assert.deepEqual(
-            capture.mock.calls.map((call) => call.arguments),
-            [[documentPane]],
-          );
+          assert.deepEqual(globalThis.callArgs(capture), [[documentPane]]);
           return resolution.promise;
         }
         return null;
@@ -123,14 +120,8 @@ describe("DocumentFeatures", () => {
     );
 
     const opening = suggestion.callback();
-    assert.deepEqual(
-      context.mock.calls.map((call) => call.arguments),
-      [[editor.getElement()]],
-    );
-    assert.deepEqual(
-      capture.mock.calls.map((call) => call.arguments),
-      [[documentPane]],
-    );
+    assert.deepEqual(globalThis.callArgs(context), [[editor.getElement()]]);
+    assert.deepEqual(globalThis.callArgs(capture), [[documentPane]]);
     assert.equal(activation.dispose.mock.callCount(), 0);
     const result2 = { documentPane: {}, documentItem: {}, window: {} };
     context.mock.mockImplementation(() => result2);
@@ -197,12 +188,12 @@ describe("DocumentFeatures", () => {
     assert.equal(await abandoned, undefined);
     assert.equal(session.requests[0].options.signal.aborted, true);
     assert.equal(session.requests[0].options.editor, editor);
-    assert.ok(typeof (await current).callback === "function");
+    assert.equal(typeof (await current).callback, "function");
     assert.equal(session.requests[1].options.signal.aborted, false);
     second.abort();
     pending.resolve([]);
     await flushMicrotasks();
-    assert.ok(typeof (await lookup()).callback === "function");
+    assert.equal(typeof (await lookup()).callback, "function");
     assert.equal(session.requests.length, 2);
   });
 
@@ -319,13 +310,10 @@ describe("DocumentFeatures", () => {
       }),
       false,
     );
-    assert.ok(
-      lumine.notifications.addWarning.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          "Unable to open the language server link.",
-          { detail: error.message, dismissable: true },
-        ]),
-      ),
+    globalThis.assertCalledWith(
+      lumine.notifications.addWarning,
+      "Unable to open the language server link.",
+      { detail: error.message, dismissable: true },
     );
   });
 
@@ -336,17 +324,10 @@ describe("DocumentFeatures", () => {
 
     const source = { session, canResolve: true, ...features.commandContext(editor) };
     assert.equal(await features.followDocumentLink(source, { data: 7 }), false);
-    assert.ok(
-      warning.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          "Language server request 'documentLink/resolve' failed.",
-          {
-            detail: "link expired",
-            dismissable: true,
-          },
-        ]),
-      ),
-    );
+    globalThis.assertCalledWith(warning, "Language server request 'documentLink/resolve' failed.", {
+      detail: "link expired",
+      dismissable: true,
+    });
   });
 
   it("folds every range returned by the active server", async () => {
@@ -362,23 +343,20 @@ describe("DocumentFeatures", () => {
 
     assert.equal(await features.foldRanges(editor), true);
 
-    assert.deepEqual(
-      editor.foldBufferRange.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(editor.foldBufferRange), [
       [
         [
-          [
-            [1, Infinity],
-            [4, Infinity],
-          ],
-        ],
-        [
-          [
-            [6, 2],
-            [8, 3],
-          ],
+          [1, Infinity],
+          [4, Infinity],
         ],
       ],
-    );
+      [
+        [
+          [6, 2],
+          [8, 3],
+        ],
+      ],
+    ]);
   });
 
   it("reports a command request failure without leaving an unhandled rejection", async () => {
@@ -388,16 +366,13 @@ describe("DocumentFeatures", () => {
 
     assert.equal(await features.foldRanges(editor), false);
 
-    assert.ok(
-      warning.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          "Language server request 'textDocument/foldingRange' failed.",
-          {
-            detail: "server busy",
-            dismissable: true,
-          },
-        ]),
-      ),
+    globalThis.assertCalledWith(
+      warning,
+      "Language server request 'textDocument/foldingRange' failed.",
+      {
+        detail: "server busy",
+        dismissable: true,
+      },
     );
   });
 
@@ -416,18 +391,15 @@ describe("DocumentFeatures", () => {
 
     assert.equal(await features.expandSelectionRanges(editor), true);
 
-    assert.ok(
-      editor.setSelectedBufferRanges.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          [
-            [
-              [0, 0],
-              [0, 7],
-            ],
-          ],
-          { autoscroll: true },
-        ]),
-      ),
+    globalThis.assertCalledWith(
+      editor.setSelectedBufferRanges,
+      [
+        [
+          [0, 0],
+          [0, 7],
+        ],
+      ],
+      { autoscroll: true },
     );
   });
 

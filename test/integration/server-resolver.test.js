@@ -217,10 +217,7 @@ describe("shared language server resolution", () => {
       kind: "executable",
       source: "discovered",
     });
-    assert.deepEqual(
-      stat.mock.calls.map((call) => call.arguments),
-      [[preferred]],
-    );
+    assert.deepEqual(globalThis.callArgs(stat), [[preferred]]);
     await assert.rejects(api.select({ candidates: [preferred], names: ["bin/server.exe"], env }), {
       message: /PATH command must be a nonempty basename/,
     });
@@ -249,13 +246,16 @@ describe("shared language server resolution", () => {
       { path: second, kind: "executable", source: "discovered" },
     );
     assert.deepEqual(
-      validate.mock.calls.map((call) => call.arguments).map(([filename]) => filename),
+      globalThis.callArgs(validate).map(([filename]) => filename),
       [preferred, first, second],
     );
-    assert.deepEqual(
-      stat.mock.calls.map((call) => call.arguments),
-      [[preferred], [first], [first], [second], [second]],
-    );
+    assert.deepEqual(globalThis.callArgs(stat), [
+      [preferred],
+      [first],
+      [first],
+      [second],
+      [second],
+    ]);
   });
   it("preserves PATH order and validates executable files", async () => {
     const first = file(path.join("first", "language-server"));
@@ -308,16 +308,9 @@ describe("shared language server resolution", () => {
       await assert.rejects(pending, (actualError) => isDeepStrictEqual(actualError, cancelled));
       held.reject(new Error("late PATH failure"));
       await flushMicrotasks();
-      assert.deepEqual(
-        stat.mock.calls.map((call) => call.arguments),
-        [[first]],
-      );
+      assert.deepEqual(globalThis.callArgs(stat), [[first]]);
       if (heldProbe === "stat") assert.equal(access.mock.callCount(), 0);
-      else
-        assert.deepEqual(
-          access.mock.calls.map((call) => call.arguments),
-          [[first, fs.constants.X_OK]],
-        );
+      else assert.deepEqual(globalThis.callArgs(access), [[first, fs.constants.X_OK]]);
     });
   }
 
@@ -358,10 +351,7 @@ describe("shared language server resolution", () => {
         transport: "stdio",
       });
       assert.equal(context.getManagedServer.mock.callCount(), 0);
-      assert.deepEqual(
-        stat.mock.calls.map((call) => call.arguments),
-        [[command]],
-      );
+      assert.deepEqual(globalThis.callArgs(stat), [[command]]);
       assert.equal(adapter.stdioServer.onMissingServer.mock.callCount(), 0);
     });
 
@@ -380,14 +370,8 @@ describe("shared language server resolution", () => {
         transport: "stdio",
         version: "2.0",
       });
-      assert.deepEqual(
-        context.getManagedServer.mock.calls.map((call) => call.arguments),
-        [[]],
-      );
-      assert.deepEqual(
-        stat.mock.calls.map((call) => call.arguments),
-        [[binaryPath]],
-      );
+      assert.deepEqual(globalThis.callArgs(context.getManagedServer), [[]]);
+      assert.deepEqual(globalThis.callArgs(stat), [[binaryPath]]);
     });
 
     it("resolves the declared PATH names with the supplied environment and project cwd", async () => {
@@ -398,20 +382,14 @@ describe("shared language server resolution", () => {
         cwd: directory,
         transport: "stdio",
       });
-      assert.deepEqual(
-        context.getManagedServer.mock.calls.map((call) => call.arguments),
-        [[]],
-      );
+      assert.deepEqual(globalThis.callArgs(context.getManagedServer), [[]]);
       assert.equal(adapter.stdioServer.onMissingServer.mock.callCount(), 0);
     });
 
     it("reports confirmed absence and propagates authoritative resolution failures", async () => {
       const { onMissingServer } = adapter.stdioServer;
       assert.equal(await resolveAdapterServer(adapter, context), null);
-      assert.deepEqual(
-        onMissingServer.mock.calls.map((call) => call.arguments),
-        [[]],
-      );
+      assert.deepEqual(globalThis.callArgs(onMissingServer), [[]]);
       stat.mock.resetCalls();
       context.getManagedServer.mock.resetCalls();
 
@@ -429,10 +407,7 @@ describe("shared language server resolution", () => {
       await assert.rejects(resolveAdapterServer(adapter, context), {
         message: "corrupt installation",
       });
-      assert.deepEqual(
-        stat.mock.calls.map((call) => call.arguments),
-        [[missing]],
-      );
+      assert.deepEqual(globalThis.callArgs(stat), [[missing]]);
       assert.equal(onMissingServer.mock.callCount(), 1);
     });
 

@@ -119,8 +119,8 @@ describe("CustomServers", () => {
         assert.equal((await resolve("tools\\fixture.cmd")).command, "tools\\fixture.cmd");
         assert.equal(stat.mock.callCount(), probes);
         assert.equal(
-          statSync.mock.calls
-            .map((call) => call.arguments)
+          globalThis
+            .callArgs(statSync)
             .some(
               ([file]) =>
                 typeof file === "string" && path.dirname(path.resolve(file)) === directory,
@@ -136,10 +136,7 @@ describe("CustomServers", () => {
         const controller = new AbortController();
         const failure = new Error("Server resolution superseded");
         const result = resolve("custom-fixture", controller.signal);
-        assert.deepEqual(
-          stat.mock.calls.map((call) => call.arguments),
-          [[path.join(directory, "custom-fixture")]],
-        );
+        assert.deepEqual(globalThis.callArgs(stat), [[path.join(directory, "custom-fixture")]]);
 
         controller.abort(failure);
         reading.reject(new Error("Candidate missing"));

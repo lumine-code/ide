@@ -66,9 +66,7 @@ describe("symbol services", () => {
     assert.equal(js.request.mock.callCount(), 1);
     assert.equal(py.request.mock.callCount(), 1);
     assert.equal(other.request.mock.callCount(), 0);
-    assert.ok(
-      status.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [{ state: "ready" }])),
-    );
+    globalThis.assertCalledWith(status, { state: "ready" });
   });
   it("keeps successful empty searches separate from missing or starting backends", async () => {
     const status = mock.fn();
@@ -76,16 +74,10 @@ describe("symbol services", () => {
       await provider.searchWorkspaceSymbols("", { paths: [root], onStatus: status }),
       [],
     );
-    assert.ok(
-      status.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [{ state: "unavailable" }]),
-      ),
-    );
+    globalThis.assertCalledWith(status, { state: "unavailable" });
     const session = addSession("js", [], { state: "starting" });
     await provider.searchWorkspaceSymbols("", { paths: [root], onStatus: status });
-    assert.ok(
-      status.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [{ state: "starting" }])),
-    );
+    globalThis.assertCalledWith(status, { state: "starting" });
     assert.equal(session.request.mock.callCount(), 0);
     session.state = "running";
     await provider.searchWorkspaceSymbols("", { paths: [root], onStatus: status });
@@ -153,9 +145,7 @@ describe("symbol services", () => {
       ["shared", "other"],
     );
     assert.deepEqual(accumulated.mock.calls.at(-1).arguments[0], found);
-    assert.ok(
-      status.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [{ state: "partial" }])),
-    );
+    globalThis.assertCalledWith(status, { state: "partial" });
     assert.notEqual(manager.log.mock.callCount(), 0);
   });
   it("reports an error when every supporting backend fails", async () => {
@@ -168,9 +158,7 @@ describe("symbol services", () => {
       await provider.searchWorkspaceSymbols("", { paths: [root], onStatus: status }),
       [],
     );
-    assert.ok(
-      status.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [{ state: "error" }])),
-    );
+    globalThis.assertCalledWith(status, { state: "error" });
   });
   it("honours scoped feature switches and dynamic workspace capabilities without an active editor", async () => {
     const session = addSession("custom:js", [symbol("enabled")], {
@@ -267,11 +255,7 @@ describe("symbol services", () => {
     const controller = new AbortController();
     const pending = provider.canProvideDefinitions(editor, { signal: controller.signal });
     const remaining = provider.canProvideDefinitions(editor);
-    assert.ok(
-      active.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [editor, { signal: controller.signal }]),
-      ),
-    );
+    globalThis.assertCalledWith(active, editor, { signal: controller.signal });
     controller.abort();
     assert.equal(await pending, false);
     ready([session]);
@@ -594,7 +578,7 @@ describe("symbol services", () => {
     provider.onDidInvalidateDocumentSymbols(changed);
     manager.emitter.emit("did-change-notebook", { record });
     await Promise.resolve();
-    assert.ok(changed.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [{ editor }])));
+    globalThis.assertCalledWith(changed, { editor });
     const host = { ...editor, getGrammar: () => ({ scopeName: "source.gfm" }) };
     assert.deepEqual(provider.getDocumentSymbolSources(host), []);
     assert.equal(await provider.getDocumentSymbols(host, { sourceId: "ide:cell" }), null);
@@ -610,7 +594,7 @@ describe("symbol services", () => {
     provider.onDidInvalidateDocumentSymbols(changed);
     manager.didChangeSession(session);
     await Promise.resolve();
-    assert.ok(changed.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [{ editor }])));
+    globalThis.assertCalledWith(changed, { editor });
   });
 
   it("resolves a repeated document URI once while preserving navigation and structural ranges", async () => {
@@ -707,7 +691,7 @@ describe("symbol services", () => {
     assert.deepEqual(actual, expected);
   });
 
-  it("rejects invalid compact packet offsets and parent references", async () => {
+  it("rejects invalid compact packet offsets and parent references", () => {
     const { DocumentSymbolChunks } = require("../../lib/document-symbol-chunks");
     for (const packet of [
       { version: 2, offset: 0, symbols: [["bad", 6, [0, 0, 1, 0], [0, 0, 0, 1], -1]] },

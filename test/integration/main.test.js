@@ -196,11 +196,7 @@ describe("ide package", () => {
       mock.method(main, "installServer", () => installServerResult);
       const notification = service.reportMissingServer("ide-missing");
       notification.getOptions().buttons.at(0).onDidClick();
-      assert.ok(
-        main.installServer.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, ["ide-missing"]),
-        ),
-      );
+      globalThis.assertCalledWith(main.installServer, "ide-missing");
       assert.equal(notification.isDismissed(), true);
     });
 
@@ -296,32 +292,17 @@ describe("ide package", () => {
       stale.dispose();
       provider.onDidInsertSuggestion(request);
       assert.equal(earlierActivate.mock.callCount(), 0);
-      assert.deepEqual(
-        latestActivate.mock.calls.map((call) => call.arguments),
-        [[embeddedEditor]],
-      );
+      assert.deepEqual(globalThis.callArgs(latestActivate), [[embeddedEditor]]);
 
       publications.registrations.dispose();
-      assert.deepEqual(
-        earlierActivate.mock.calls.map((call) => call.arguments),
-        [[embeddedEditor]],
-      );
-      assert.deepEqual(
-        latestActivate.mock.calls.map((call) => call.arguments),
-        [[embeddedEditor]],
-      );
+      assert.deepEqual(globalThis.callArgs(earlierActivate), [[embeddedEditor]]);
+      assert.deepEqual(globalThis.callArgs(latestActivate), [[embeddedEditor]]);
 
       earlier.dispose();
       assert.equal(hub.hasProvider("autocomplete.suggestion-list", "^1.0.0"), false);
       provider.onDidInsertSuggestion(request);
-      assert.deepEqual(
-        earlierActivate.mock.calls.map((call) => call.arguments),
-        [[embeddedEditor]],
-      );
-      assert.deepEqual(
-        latestActivate.mock.calls.map((call) => call.arguments),
-        [[embeddedEditor]],
-      );
+      assert.deepEqual(globalThis.callArgs(earlierActivate), [[embeddedEditor]]);
+      assert.deepEqual(globalThis.callArgs(latestActivate), [[embeddedEditor]]);
       assert.equal(executeOnServer.mock.callCount(), 0);
     } finally {
       cleanup.dispose();
@@ -361,33 +342,18 @@ describe("ide package", () => {
       stale.dispose();
       assert.equal(provider.onDidInsertSuggestion(request), undefined);
       assert.equal(earlierToggle.mock.callCount(), 0);
-      assert.deepEqual(
-        latestToggle.mock.calls.map((call) => call.arguments),
-        [[embeddedEditor]],
-      );
+      assert.deepEqual(globalThis.callArgs(latestToggle), [[embeddedEditor]]);
 
       latest.dispose();
       provider.onDidInsertSuggestion(request);
-      assert.deepEqual(
-        earlierToggle.mock.calls.map((call) => call.arguments),
-        [[embeddedEditor]],
-      );
-      assert.deepEqual(
-        latestToggle.mock.calls.map((call) => call.arguments),
-        [[embeddedEditor]],
-      );
+      assert.deepEqual(globalThis.callArgs(earlierToggle), [[embeddedEditor]]);
+      assert.deepEqual(globalThis.callArgs(latestToggle), [[embeddedEditor]]);
 
       earlier.dispose();
       assert.equal(hub.hasProvider("hover", "^1.0.0"), false);
       provider.onDidInsertSuggestion(request);
-      assert.deepEqual(
-        earlierToggle.mock.calls.map((call) => call.arguments),
-        [[embeddedEditor]],
-      );
-      assert.deepEqual(
-        latestToggle.mock.calls.map((call) => call.arguments),
-        [[embeddedEditor]],
-      );
+      assert.deepEqual(globalThis.callArgs(earlierToggle), [[embeddedEditor]]);
+      assert.deepEqual(globalThis.callArgs(latestToggle), [[embeddedEditor]]);
       assert.equal(lumine.commands.dispatch.mock.callCount(), 0);
       assert.equal(executeOnServer.mock.callCount(), 0);
     } finally {
@@ -441,11 +407,7 @@ describe("ide package", () => {
       request = { isCurrent: () => true };
     for (const [service, method] of services) {
       assert.equal(await service.canFormat(editor, request), true);
-      assert.ok(
-        canFormat.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [editor, method, request]),
-        ),
-      );
+      globalThis.assertCalledWith(canFormat, editor, method, request);
     }
   });
 
@@ -493,24 +455,15 @@ describe("ide package", () => {
       const activeExecutor = mock.getter(main, "codeFormatExecutor", () => null);
 
       await main.format();
-      assert.ok(
-        warning.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [
-            "Language-server formatting requires active code-format.",
-          ]),
-        ),
+      globalThis.assertCalledWith(
+        warning,
+        "Language-server formatting requires active code-format.",
       );
 
       activeExecutor.mock.restore();
       main.consumeCodeFormatExecutor({ formatEditor: async () => false });
       await main.format();
-      assert.ok(
-        warning.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [
-            "No language-server formatter available for this file.",
-          ]),
-        ),
-      );
+      globalThis.assertCalledWith(warning, "No language-server formatter available for this file.");
     });
 
     it("stays silent when the hub cancels an obsolete formatting request", async () => {
@@ -541,17 +494,10 @@ describe("ide package", () => {
 
       await main.format();
 
-      assert.ok(
-        failure.mock.calls.some((call) =>
-          isDeepStrictEqual(call.arguments, [
-            "Language-server formatting failed.",
-            {
-              detail: "server failed",
-              dismissable: true,
-            },
-          ]),
-        ),
-      );
+      globalThis.assertCalledWith(failure, "Language-server formatting failed.", {
+        detail: "server failed",
+        dismissable: true,
+      });
       second.dispose();
       assert.equal(main.codeFormatExecutor, original);
     });
@@ -583,10 +529,9 @@ describe("ide package", () => {
         pending.resolve(false);
         await started;
         assert.equal(latest.formatEditor.mock.callCount(), 1);
-        assert.deepEqual(
-          warning.mock.calls.map((call) => call.arguments),
-          [["No language-server formatter available for this file."]],
-        );
+        assert.deepEqual(globalThis.callArgs(warning), [
+          ["No language-server formatter available for this file."],
+        ]);
       } finally {
         pending.resolve(null);
         hub.clear();
@@ -656,13 +601,10 @@ describe("ide package", () => {
 
     callbacks.get("onDidRenameFiles")(payload);
 
-    assert.ok(did.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [payload])));
+    globalThis.assertCalledWith(did, payload);
     const direct = mock.method(main.manager, "willRenameFiles", async () => true);
     assert.equal(await main.provideIde().willRenameFiles(payload), true);
-    assert.deepEqual(
-      direct.mock.calls.map((call) => call.arguments),
-      [[payload]],
-    );
+    assert.deepEqual(globalThis.callArgs(direct), [[payload]]);
     registration.dispose();
     assert.equal(callbacks.size, 0);
   });
@@ -700,10 +642,7 @@ describe("ide package", () => {
 
       assert.equal(allowed, !hasEdits);
       assert.equal(stage.commit.mock.callCount(), 0);
-      assert.deepEqual(
-        stage.dispose.mock.calls.map((call) => call.arguments),
-        [[]],
-      );
+      assert.deepEqual(globalThis.callArgs(stage.dispose), [[]]);
       assert.equal(warning.mock.callCount(), hasEdits ? 1 : 0);
       registration.dispose();
     });
@@ -751,10 +690,7 @@ describe("ide package", () => {
     queued(payload);
     assert.equal(did.mock.callCount(), 0);
     current.callbacks.get("onDidCreateFiles")(payload);
-    assert.deepEqual(
-      did.mock.calls.map((call) => call.arguments),
-      [[payload]],
-    );
+    assert.deepEqual(globalThis.callArgs(did), [[payload]]);
     currentEdge.dispose();
   });
 
@@ -873,11 +809,7 @@ describe("ide package", () => {
     assert.equal(oldSignal.entries()[0].title, "Unpacking Test Server");
     finish({ version: "1.0.0" });
     await work;
-    assert.ok(
-      report.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, ["Test Server", { version: "1.0.0" }]),
-      ),
-    );
+    globalThis.assertCalledWith(report, "Test Server", { version: "1.0.0" });
     assert.equal(following.dispose.mock.callCount(), 1);
     assert.equal(oldSignal.providers.size, 0);
     oldRegistration.dispose();
@@ -1159,7 +1091,7 @@ describe("ide package", () => {
     registration.dispose();
   });
 
-  it("says why a server that keeps dying has stopped, and offers its log", async () => {
+  it("says why a server that keeps dying has stopped, and offers its log", () => {
     // The whole point is that the reason is in the log and nothing said to look
     // there, so the notification is only useful if it carries the way in.
     const main = lumine.packages.getActivePackage("ide").mainModule;
@@ -1191,11 +1123,7 @@ describe("ide package", () => {
     );
 
     options.buttons[0].onDidClick();
-    assert.ok(
-      main.showLogForAdapter.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, ["ide-example"]),
-      ),
-    );
+    globalThis.assertCalledWith(main.showLogForAdapter, "ide-example");
     lumine.config.unset("ide.restartLimit");
   });
 
@@ -1227,11 +1155,7 @@ describe("ide package", () => {
     main.reportServerGaveUp(gaveUp());
     const notification = lumine.notifications.getNotifications().at(-1);
     await notification.getOptions().buttons[0].onDidClick();
-    assert.ok(
-      main.showLogForAdapter.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, ["ide-example"]),
-      ),
-    );
+    globalThis.assertCalledWith(main.showLogForAdapter, "ide-example");
     assert.equal(notification.isDismissed(), true);
   });
 

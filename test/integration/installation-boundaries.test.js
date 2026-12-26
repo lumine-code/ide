@@ -21,9 +21,7 @@ describe("managed installation descriptor boundaries", () => {
     return adapter;
   };
   const recordedWrites = () =>
-    fs.promises.writeFile.mock.calls
-      .map((call) => call.arguments)
-      .map(([filename]) => String(filename));
+    globalThis.callArgs(fs.promises.writeFile).map(([filename]) => String(filename));
 
   beforeEach(() => {
     manager = new Manager();

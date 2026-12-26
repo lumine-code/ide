@@ -1,6 +1,5 @@
 const { describe, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const path = require("path");
 const { Emitter } = require("lumine");
@@ -798,9 +797,7 @@ describe("CompletionProvider resolve and commands", () => {
     mock.method(lumine.commands, "dispatch", () => {});
 
     assert.equal(provider.onDidInsertSuggestion({ editor, suggestion }), undefined);
-    assert.ok(
-      activateSuggestionList.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [editor])),
-    );
+    globalThis.assertCalledWith(activateSuggestionList, editor);
     assert.equal(lumine.commands.dispatch.mock.callCount(), 0);
     assert.equal(session.requests.length, 0);
   });

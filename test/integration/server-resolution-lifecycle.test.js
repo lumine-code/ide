@@ -44,10 +44,7 @@ describe("server resolution ownership", () => {
     assert.equal(context.getManagedServer(), installed);
     assert.equal(context.getManagedServer(), installed);
     assert.equal(initialize.mock.callCount(), 1);
-    assert.deepEqual(
-      managed.installFor.mock.calls.map((call) => call.arguments),
-      [[adapter]],
-    );
+    assert.deepEqual(globalThis.callArgs(managed.installFor), [[adapter]]);
   });
   it("starts a declarative stdio server and replaces it when its configured path changes", async () => {
     const configuredPathKey = "resolver-lifecycle.serverPath";
@@ -73,17 +70,11 @@ describe("server resolution ownership", () => {
         transport: "stdio",
       });
       assert.deepEqual(bundled.launch.args.slice(-2), [__filename, "--stdio"]);
-      assert.deepEqual(
-        bundledModule.mock.calls.map((call) => call.arguments),
-        [[]],
-      );
+      assert.deepEqual(globalThis.callArgs(bundledModule), [[]]);
 
       const restart = mock.method(manager, "restartAdapter");
       lumine.config.set(configuredPathKey, process.execPath);
-      assert.deepEqual(
-        restart.mock.calls.map((call) => call.arguments),
-        [[adapter, { reportErrors: true }]],
-      );
+      assert.deepEqual(globalThis.callArgs(restart), [[adapter, { reportErrors: true }]]);
       const [configured] = await restart.mock.calls.at(-1).result;
       assert.deepEqual(configured.launch, {
         command: process.execPath,

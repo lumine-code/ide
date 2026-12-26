@@ -146,7 +146,7 @@ describe("Language-server inline completion edit mapping", () => {
   it("discards the acceptance command when the owning document has reopened", async () => {
     await start([{ insertText: "hello()", range: inlineRange(2, 5), command: COMMAND }]);
     const [completion] = await request({ triggerKind: "invoked" });
-    assert.ok(typeof completion.didAccept === "function");
+    assert.equal(typeof completion.didAccept, "function");
     assert.equal(completion.isApplicable(), true);
     const uri = manager.uriForEditor(editor);
     session.closeDocument(uri);

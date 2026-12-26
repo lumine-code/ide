@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
 
 describe("ide item actions", () => {
@@ -176,9 +175,7 @@ describe("ide item actions", () => {
 
     // Running an action returns to the server list first, so the handler finds
     // the server row it was chosen for still selected.
-    assert.ok(
-      main.manager.restart.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [session])),
-    );
+    globalThis.assertCalledWith(main.manager.restart, session);
     assert.equal(main.sessionMenu.serverListHost.isVisible(), true);
     assert.equal(actionPanel.isVisible(), false);
   });

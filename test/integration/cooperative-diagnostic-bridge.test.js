@@ -1,6 +1,5 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
 const { TextEditor } = require("lumine");
 const C = require("../../lib/converters");
@@ -113,14 +112,8 @@ describe("Cooperative diagnostic presentation", () => {
     runtime.publish.call(bridge, entry);
 
     assert.equal(delegate.setMessages.mock.callCount(), 1);
-    assert.deepEqual(
-      lookup.mock.calls.map((call) => call.arguments),
-      [[filePath]],
-    );
-    assert.deepEqual(
-      enabled.mock.calls.map((call) => call.arguments),
-      [[session.adapter, "diagnostics", editor]],
-    );
+    assert.deepEqual(globalThis.callArgs(lookup), [[filePath]]);
+    assert.deepEqual(globalThis.callArgs(enabled), [[session.adapter, "diagnostics", editor]]);
     assert.equal(scan.mock.callCount(), 0);
   });
 
@@ -240,13 +233,10 @@ describe("Cooperative diagnostic presentation", () => {
       throw failure;
     });
     await runtime.publish.call(bridge, entry);
-    assert.ok(
-      manager.log.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          session,
-          "Unable to present diagnostics: delegate failed",
-        ]),
-      ),
+    globalThis.assertCalledWith(
+      manager.log,
+      session,
+      "Unable to present diagnostics: delegate failed",
     );
     assert.equal(bridge.pending.size, 0);
   });
@@ -281,10 +271,7 @@ describe("Cooperative diagnostic presentation", () => {
       await result;
       assert.equal(delegate.setMessagesAsync.mock.callCount(), 1);
       assert.equal(pathLookup.mock.callCount(), 1);
-      assert.deepEqual(
-        bufferLookup.mock.calls.map((call) => call.arguments),
-        [[buffer]],
-      );
+      assert.deepEqual(globalThis.callArgs(bufferLookup), [[buffer]]);
     } finally {
       copy.destroy();
     }
@@ -302,10 +289,7 @@ describe("Cooperative diagnostic presentation", () => {
     finishConversion(Messages.toLinterMessages(uri, entry.diagnostics));
     try {
       await result;
-      assert.deepEqual(
-        manager.editorForDiagnosticUri.mock.calls.map((call) => call.arguments),
-        [[session, uri]],
-      );
+      assert.deepEqual(globalThis.callArgs(manager.editorForDiagnosticUri), [[session, uri]]);
       assert.equal(delegate.setMessagesAsync.mock.callCount(), 0);
       assert.equal(delegate.setMessages.mock.callCount(), 0);
       assert.equal(bridge.pending.size, 0);
