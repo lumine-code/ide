@@ -151,6 +151,77 @@ describe("NotebookDocuments against a fake server", () => {
     assert.equal(textSource.toString.mock.callCount(), 1);
   });
 
+  it("opens a large notebook in bounded batches and budgets only the edited cell", async () => {
+    registerFakeAdapter({ capabilities: { notebookDocumentSync: RUFF_SYNC } });
+    const prepare = ServerSession.prototype.prepareDocumentProjection;
+    let active = 0,
+      peak = 0,
+      lengthReads = 0;
+    mock.method(ServerSession.prototype, "prepareDocumentProjection", async function (document) {
+      peak = Math.max(peak, ++active);
+      try {
+        return await prepare.call(this, document);
+      } finally {
+        active--;
+      }
+    });
+    const editor = buildCellEditor("seed");
+    const textSource = {
+      get length() {
+        lengthReads++;
+        return 3;
+      },
+      toString: () => "abc",
+    };
+    const cells = Array.from({ length: 100 }, (_, index) => ({
+      id: String(index),
+      kind: "code",
+      scopeName: "text.plain",
+      ...(index === 99 ? { editor } : { textSource }),
+    }));
+    const bridge = notebooks.open({ filePath: notebookPath, cells });
+    await bridge.attached;
+    assert.ok(peak > 0 && peak < cells.length);
+    assert.equal(theSession().documents.size, cells.length);
+    const record = [...notebooks.records][0];
+    lengthReads = 0;
+    editor.getBuffer().append("😀");
+    editor.setText("x");
+    assert.equal(lengthReads, 0);
+    const incremental = record.transportBudget.length;
+    assert.equal(notebooks.refreshTransportBudget(record), true);
+    assert.equal(record.transportBudget.length, incremental);
+    assert.ok(lengthReads > 0);
+    const changes = await ofMethod("notebookDocument/didChange");
+    assert.deepEqual(
+      changes.map(({ params }) => params.change.cells.textContent[0].document),
+      [
+        { uri: bridge.uriForCell("99"), version: 2 },
+        { uri: bridge.uriForCell("99"), version: 3 },
+      ],
+    );
+  });
+
+  it("rechecks mutable metadata before sending a text-only edit", async () => {
+    notebooks.dispose();
+    notebooks = new NotebookDocuments(manager, { maxUnits: 20000 });
+    manager.setNotebookDocuments(notebooks);
+    registerFakeAdapter({ capabilities: { notebookDocumentSync: RUFF_SYNC } });
+    const editor = buildCellEditor("abc");
+    const metadata = {};
+    const bridge = notebooks.open({
+      filePath: notebookPath,
+      metadata,
+      cells: [{ id: "c", kind: "code", editor, scopeName: "text.plain" }],
+    });
+    await bridge.attached;
+    metadata.note = "x".repeat(5000);
+    editor.getBuffer().append("x");
+    assert.equal(manager.documentAvailabilityForEditor(editor).reason, "transport-limit");
+    assert.equal((await ofMethod("notebookDocument/didChange")).length, 0);
+    assert.equal((await ofMethod("notebookDocument/didClose")).length, 1);
+  });
+
   it("publishes a prepared cell projection without reading the raw buffer", async () => {
     const editor = buildCellEditor("alpha😀\n".repeat(4096));
     registerFakeAdapter(
