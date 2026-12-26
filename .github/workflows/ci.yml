@@ -67,6 +67,8 @@ jobs:
     name: Lumine integration specs on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      TEST_ADAPTERS: ide-basedpyright ide-eslint ide-graphql ide-typescript ide-vue
     strategy:
       fail-fast: false
       matrix:
@@ -103,10 +105,10 @@ jobs:
       - name: Install adapter test dependencies
         run: |
           node -e 'const fs = require("node:fs"); const path = require("node:path"); fs.symlinkSync(path.resolve("ide"), path.join(process.env.LUMINE_HOME, "packages", "ide"), "junction");'
-          for adapter in ide-basedpyright ide-eslint ide-graphql ide-typescript ide-vue; do
+          for adapter in $TEST_ADAPTERS; do
             npm --prefix "$LUMINE_HOME/packages/$adapter" ci --ignore-scripts
+            npm --prefix "$LUMINE_HOME/packages/$adapter" run pretest --if-present
           done
-          npm --prefix "$LUMINE_HOME/packages/ide-eslint" run pretest
       - name: Install editor dependencies
         working-directory: lumine
         run: |
@@ -137,7 +139,7 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then prefix=(xvfb-run --auto-servernum); fi
           "${prefix[@]}" node script/test-renderer.js ../ide/test/integration
           export LUMINE_TEST_PACKAGES=ide
-          for adapter in ide-basedpyright ide-eslint ide-graphql ide-typescript ide-vue; do
+          for adapter in $TEST_ADAPTERS; do
             git -C "$spec_home/packages/$adapter" log -1 --format="$adapter %H"
             tests="$spec_home/packages/$adapter/test/integration"
             if [ ! -d "$tests" ]; then tests="$spec_home/packages/$adapter/spec"; fi
