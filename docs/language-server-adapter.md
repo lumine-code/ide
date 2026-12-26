@@ -83,6 +83,12 @@ Use `installServer` for several binaries or an unusual release layout; `ide-bash
 
 Call [`reportMissingServer`](ide.md#saying-the-server-is-missing) and return `null` when discovery finds no server. Preserve errors from a broken configured or managed selection so users can repair or remove that installation. A configured payload bypasses unrelated managed records; choosing only Java, Ruby, PowerShell or Rscript does not replace the independently selected server payload.
 
-## Specs
+## Testing an adapter
 
-Exercise the actual shared resolver in specs: verify resolution order, a valid configured payload with a throwing managed getter, rejection of a broken explicit or managed selection, continued discovery after an unsupported candidate, and cancellation during a probe. Test every supported platform's exact asset name. Add a live protocol suite for the real server; a native server may be skipped locally, but CI downloads a pinned, checksum-verified binary so the suite cannot silently disappear there.
+Exercise the shared resolver with a configured payload and a throwing managed getter, a broken explicit or managed selection, an unsupported candidate followed by a usable one, and cancellation during a probe. Verify resolution order and each supported platform's exact asset name.
+
+Declare `ide` in `specPackages`. In live protocol tests, extend `LspTestClient` from the active IDE package's `spec/helpers/live-lsp-client` module. Resolve the launch through the adapter, call `this.connect(launch)`, register any server requests and call `this.connection.listen()` before initializing the server. Keep capabilities, initialization options and assertions about language features in the adapter. The client handles configuration requests, notification history, document changes and process cleanup.
+
+Register cleanup before starting the server. Await `client.stop()` before removing the fixture or launching a second session. It waits for the server to close its streams and cancels outstanding deadlines. Check an observable language feature for readiness when a server indexes files or starts a separate build process after initialization.
+
+Run editor routing and package reload tests through the actual IDE service as well. A native server may be unavailable locally. Keep a required run against the pinned, checksum-verified release so these cases stay covered.
