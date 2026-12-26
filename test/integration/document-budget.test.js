@@ -16,9 +16,7 @@ describe("language-server document allocation budgets", () => {
   const MIB = 1024 * 1024;
   const uri = "file:///document-budget/source.txt";
   let manager, session, documents, editor, provider;
-  const settle = async () => {
-    for (let i = 0; i < 40; i++) await Promise.resolve();
-  };
+  const waitForSync = () => documents.waitForDocumentSync(documents.items.get(uri));
   const messages = (method) =>
     globalThis.callArgs(session.connection.notify).filter(([name]) => name === method);
 
@@ -99,7 +97,7 @@ describe("language-server document allocation budgets", () => {
     assert.equal(document.source, null);
     assert.equal(document.projection, null);
     editor.setText("recovered source");
-    await settle();
+    await waitForSync();
     assert.equal(messages("textDocument/didOpen").length, 2);
     assert.equal(messages("textDocument/didOpen").at(-1)[1].textDocument.text, "recovered source");
     assert.deepEqual(availability, [false, true]);
@@ -114,7 +112,7 @@ describe("language-server document allocation budgets", () => {
     assert.equal(documents.items.size, 0);
     assert.equal(messages("textDocument/didClose").length, 1);
     lumine.config.set(Budget.SETTING, 2);
-    await settle();
+    await waitForSync();
     assert.equal(messages("textDocument/didOpen").length, 2);
     assert.equal(editor.getGrammar(), grammar);
   });
@@ -314,7 +312,7 @@ describe("language-server document allocation budgets", () => {
         text: "z",
       })),
     );
-    await settle();
+    await waitForSync();
     const changes = messages("textDocument/didChange");
     assert.equal(changes.length, 1);
     assert.deepEqual(changes[0][1].contentChanges, [{ text: "zb".repeat(5000) }]);
@@ -427,27 +425,31 @@ describe("language-server document allocation budgets", () => {
     documents.closeDocument(uri);
     session.connection.notify.mock.resetCalls();
     mock.method(editor, "whenGrammarSettled", async () => true);
-    let finishOld, oldSignal;
-    let calls = 0;
-    session.adapter.getDocumentProjection = (_editor, { signal }) => {
-      if (++calls === 1) {
-        oldSignal = signal;
-        return new Promise((resolve) => {
-          finishOld = resolve;
-        });
-      }
-      return { text: editor.getText(), isCurrent: () => true };
-    };
+    const projecting = Promise.withResolvers();
+    const oldProjection = Promise.withResolvers();
+    session.adapter.getDocumentProjection = mock.fn(() => ({
+      text: editor.getText(),
+      isCurrent: () => true,
+    }));
+    session.adapter.getDocumentProjection.mock.mockImplementationOnce((_editor, { signal }) => {
+      projecting.resolve(signal);
+      return oldProjection.promise;
+    });
     const oldOpen = documents.openEditor(editor);
-    await settle();
-    assert.notEqual(oldSignal, undefined);
+    const oldSignal = await projecting.promise;
+    assert.equal(oldSignal.aborted, false);
     editor.setText("x".repeat(MIB + 1));
     assert.equal(oldSignal.aborted, true);
     await oldOpen;
+    assert.equal(messages("textDocument/didOpen").length, 0);
+
     editor.setText("fresh source");
-    await settle();
-    finishOld({ text: "obsolete", isCurrent: () => true });
-    await settle();
+    await waitForSync();
+    const current = documents.items.get(uri);
+    oldProjection.resolve({ text: "obsolete", isCurrent: () => true });
+    await waitForSync();
+    assert.equal(documents.items.get(uri), current);
+    assert.equal(current.projection.text, "fresh source");
     const opened = messages("textDocument/didOpen");
     assert.equal(opened.length, 1);
     assert.equal(opened[0][1].textDocument.text, "fresh source");
@@ -465,7 +467,7 @@ describe("language-server document allocation budgets", () => {
     assert.equal(messages("textDocument/didClose").length, 0);
     assert.equal(manager.documentAvailabilityForEditor(editor).reason, "size-limit");
     lumine.config.set(Budget.SETTING, 2);
-    await settle();
+    await waitForSync();
     assert.equal(messages("textDocument/didOpen").length, 1);
   });
 

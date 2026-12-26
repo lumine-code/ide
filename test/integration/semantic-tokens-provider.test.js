@@ -2,56 +2,19 @@ const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const os = require("os");
-const { Emitter } = require("lumine");
+const {
+  makeManager,
+  makeSession: makeProviderSession,
+} = require("../../spec/helpers/refreshing-provider");
 const SemanticTokensProvider = require("../../lib/semantic-tokens-provider");
-
-const flush = async () => {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
-};
 
 const LEGEND = {
   tokenTypes: ["keyword", "variable", "string"],
   tokenModifiers: ["declaration", "deprecated"],
 };
 
-const makeManager = (session) => {
-  const emitter = new Emitter();
-  return {
-    fragments: [],
-    addCapabilityFragment(fragment) {
-      this.fragments.push(fragment);
-    },
-    allGrammarScopes: () => ["source.js"],
-    uriForEditor: (editor) => {
-      const editorPath = editor.getPath?.();
-      return editorPath ? require("../../lib/converters").pathToUri(editorPath) : null;
-    },
-    activeSessionForFeature: async () => session,
-    onDidRequestRefresh: (fn) => emitter.on("refresh", fn),
-    onDidChangeSession: (fn) => emitter.on("session", fn),
-    onDidChangeFeatures: (fn) => emitter.on("features", fn),
-    onDidChangeCapabilities: (fn) => emitter.on("capabilities", fn),
-    requestRefresh: (refreshSession, kind) =>
-      emitter.emit("refresh", { session: refreshSession, kind }),
-    changeSession: (changed, state) => emitter.emit("session", { session: changed, state }),
-    registerCapabilities: (target) => emitter.emit("capabilities", { session: target }),
-  };
-};
-
-const makeSession = (
-  respond,
-  options = { legend: LEGEND, full: { delta: true }, range: true },
-) => ({
-  state: "running",
-  capabilities: {},
-  supports: () => true,
-  capabilityOptions: (method) => (method === "textDocument/semanticTokens" ? options : undefined),
-  requests: [],
-  request(method, params, options) {
-    this.requests.push({ method, params, options });
-    return Promise.resolve(respond(method, params, options));
-  },
-});
+const makeSession = (respond, options = { legend: LEGEND, full: { delta: true }, range: true }) =>
+  makeProviderSession(respond, { semanticTokensProvider: options });
 
 describe("SemanticTokensProvider", () => {
   let editor, provider;
@@ -157,24 +120,19 @@ describe("SemanticTokensProvider", () => {
   });
 
   it("rejects an old classification when restore completes before the old RPC", async () => {
-    const previous = Promise.withResolvers();
-    let first = true;
-    const session = makeSession(() => {
-      if (first) {
-        first = false;
-        return previous.promise;
-      }
-      return { data: [0, 0, 5, 0, 0], resultId: "fresh" };
-    });
+    const session = makeSession(() => ({ data: [0, 0, 5, 0, 0], resultId: "fresh" }));
+    const previous = session.holdNextRequest();
     provider = new SemanticTokensProvider(makeManager(session));
     const pending = provider.semanticTokens(editor);
-    await flush();
+    await previous.sent;
     const grammar = editor.getGrammar();
     editor.setGrammar(lumine.grammars.nullGrammar);
     editor.setGrammar(grammar);
     assert.equal((await provider.semanticTokens(editor)).length, 1);
     previous.resolve({ data: [0, 0, 5, 2, 0], resultId: "obsolete" });
     assert.equal(await pending, null);
+    await provider.semanticTokens(editor);
+    assert.equal(session.requests.at(-1).params.previousResultId, "fresh");
   });
 
   it("leaves a type the legend does not name unclassified", async () => {
@@ -223,16 +181,16 @@ describe("SemanticTokensProvider", () => {
   });
 
   it("can choose range before requesting full tokens and forwards its abort signal", async () => {
-    const reply = Promise.withResolvers();
-    const session = makeSession(() => reply.promise);
+    const session = makeSession();
+    const reply = session.holdNextRequest();
     provider = new SemanticTokensProvider(makeManager(session));
     const controller = new AbortController();
     assert.equal(await provider.semanticTokens(editor, { preferRange: true }), null);
     assert.deepEqual(session.requests, []);
     const pending = provider.semanticTokensInRange(editor, [0, 1], { signal: controller.signal });
-    await flush();
-    assert.equal(session.requests[0].method, "textDocument/semanticTokens/range");
-    assert.equal(session.requests[0].options.signal, controller.signal);
+    const sent = await reply.sent;
+    assert.equal(sent.method, "textDocument/semanticTokens/range");
+    assert.equal(sent.options.signal, controller.signal);
     controller.abort();
     reply.resolve({ data: [0, 0, 5, 0, 0] });
     assert.equal(await pending, null);
@@ -338,19 +296,15 @@ describe("SemanticTokensProvider", () => {
   });
 
   it("does not restore a delta cache from a full request overtaken by a range", async () => {
-    const pending = Promise.withResolvers();
-    let fullAnswer = pending.promise;
-    const session = makeSession((method) =>
-      method === "textDocument/semanticTokens/range" ? { data: [] } : fullAnswer,
-    );
+    const session = makeSession(() => ({ data: [] }));
+    const pending = session.holdNextRequest();
     provider = new SemanticTokensProvider(makeManager(session));
 
     const full = provider.semanticTokens(editor);
-    await flush();
+    await pending.sent;
     await provider.semanticTokensInRange(editor, [0, 1]);
     pending.resolve({ data: [0, 0, 5, 0, 0], resultId: "old-full" });
     await full;
-    fullAnswer = { data: [] };
     await provider.semanticTokens(editor);
 
     assert.deepEqual(
@@ -364,22 +318,19 @@ describe("SemanticTokensProvider", () => {
   });
 
   it("keeps the newest delta base when full requests finish in reverse order", async () => {
-    const first = Promise.withResolvers();
-    const second = Promise.withResolvers();
-    let answer = first.promise;
-    const session = makeSession(() => answer);
+    const session = makeSession(() => ({ edits: [], resultId: "next" }));
     provider = new SemanticTokensProvider(makeManager(session));
 
+    const first = session.holdNextRequest();
     const old = provider.semanticTokens(editor);
-    await flush();
-    answer = second.promise;
+    await first.sent;
+    const second = session.holdNextRequest();
     const fresh = provider.semanticTokens(editor);
-    await flush();
+    await second.sent;
     second.resolve({ data: [0, 0, 5, 0, 0], resultId: "fresh" });
     await fresh;
     first.resolve({ data: [0, 0, 5, 1, 0], resultId: "old" });
     await old;
-    answer = { edits: [], resultId: "next" };
     await provider.semanticTokens(editor);
 
     assert.equal(session.requests[2].method, "textDocument/semanticTokens/full/delta");
@@ -436,19 +387,56 @@ describe("SemanticTokensProvider", () => {
     );
   });
 
+  it("never uses an aborted full reply as the next delta base", async () => {
+    const session = makeSession(() => ({ data: [], resultId: "fresh" }));
+    const reply = session.holdNextRequest();
+    provider = new SemanticTokensProvider(makeManager(session));
+    const controller = new AbortController();
+    const full = provider.semanticTokens(editor, { signal: controller.signal });
+    const sent = await reply.sent;
+    assert.equal(sent.options.signal, controller.signal);
+    controller.abort();
+    reply.resolve({ data: [0, 0, 5, 0, 0], resultId: "aborted" });
+    assert.equal(await full, null);
+    await provider.semanticTokens(editor);
+    assert.deepEqual(
+      session.requests.map(({ method }) => method),
+      ["textDocument/semanticTokens/full", "textDocument/semanticTokens/full"],
+    );
+  });
+
+  it("discards a pending response when the server unregisters semantic tokens", async () => {
+    const session = makeSession(() => ({ data: [], resultId: "fresh" }));
+    const manager = makeManager(session);
+    provider = new SemanticTokensProvider(manager);
+    const reply = session.holdNextRequest();
+    const pending = provider.semanticTokens(editor);
+    await reply.sent;
+    const options = session.capabilities.semanticTokensProvider;
+    delete session.capabilities.semanticTokensProvider;
+    manager.changeCapabilities(session);
+    reply.resolve({ data: [0, 0, 5, 0, 0], resultId: "retired" });
+    assert.equal(await pending, null);
+    assert.equal(await provider.semanticTokens(editor), null);
+    assert.equal(session.requests.length, 1);
+
+    session.capabilities.semanticTokensProvider = options;
+    manager.changeCapabilities(session);
+    assert.deepEqual(await provider.semanticTokens(editor), []);
+    assert.equal(session.requests[1].method, "textDocument/semanticTokens/full");
+  });
+
   it("does not cache a response that was pending when the server requested a refresh", async () => {
-    const pending = Promise.withResolvers();
-    let answer = pending.promise;
-    const session = makeSession(() => answer);
+    const session = makeSession(() => ({ data: [], resultId: "fresh" }));
+    const pending = session.holdNextRequest();
     const manager = makeManager(session);
     provider = new SemanticTokensProvider(manager);
 
     const full = provider.semanticTokens(editor);
-    await flush();
+    await pending.sent;
     manager.requestRefresh(session, "semanticTokens");
     pending.resolve({ data: [0, 0, 5, 0, 0], resultId: "old" });
     assert.equal(await full, null);
-    answer = { data: [], resultId: "fresh" };
     await provider.semanticTokens(editor);
 
     assert.deepEqual(
@@ -458,13 +446,13 @@ describe("SemanticTokensProvider", () => {
   });
 
   it("declines a pending range answer after the server invalidates its tokens", async () => {
-    const pending = Promise.withResolvers();
-    const session = makeSession(() => pending.promise);
+    const session = makeSession();
+    const pending = session.holdNextRequest();
     const manager = makeManager(session);
     provider = new SemanticTokensProvider(manager);
 
     const range = provider.semanticTokensInRange(editor, [0, 1]);
-    await flush();
+    await pending.sent;
     manager.requestRefresh(session, "semanticTokens");
     pending.resolve({ data: [0, 0, 5, 0, 0] });
     assert.equal(await range, null);
@@ -475,13 +463,14 @@ describe("SemanticTokensProvider", () => {
       const pending = Promise.withResolvers();
       const session = makeSession(() => ({ data: [0, 0, 5, 0, 0], resultId: "outdated" }));
       const manager = makeManager(session);
-      mock.method(manager, "activeSessionForFeature", () => pending.promise);
+      const lookup = mock.method(manager, "activeSessionForFeature", () => pending.promise);
       provider = new SemanticTokensProvider(manager);
 
       const request =
         mode === "full"
           ? provider.semanticTokens(editor)
           : provider.semanticTokensInRange(editor, [0, 1]);
+      assert.equal(lookup.mock.callCount(), 1);
       manager.requestRefresh(session, "semanticTokens");
       pending.resolve(session);
       assert.equal(await request, null);
@@ -489,11 +478,11 @@ describe("SemanticTokensProvider", () => {
     });
   }
 
-  it("invalidates when the server asks for a refresh and when a session starts", async () => {
+  it("invalidates when the server asks for a refresh and when a session starts", () => {
     const manager = makeManager(makeSession(() => ({ data: [] })));
     provider = new SemanticTokensProvider(manager);
     const invalidated = mock.fn();
-    provider.onDidInvalidate(invalidated);
+    const subscription = provider.onDidInvalidate(invalidated);
 
     manager.requestRefresh({}, "inlayHint");
     assert.equal(invalidated.mock.callCount(), 0);
@@ -509,8 +498,10 @@ describe("SemanticTokensProvider", () => {
 
     // A capability registered after startup was absent when the consumer last
     // asked, so it concluded the server could not classify this file at all.
-    manager.registerCapabilities({});
+    manager.changeCapabilities({});
     assert.equal(invalidated.mock.callCount(), 4);
-    await flush();
+    subscription.dispose();
+    manager.changeSession({}, "stopped");
+    assert.equal(invalidated.mock.callCount(), 4);
   });
 });

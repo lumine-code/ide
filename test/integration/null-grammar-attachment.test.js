@@ -6,9 +6,6 @@ const SessionDocuments = require("../../lib/session-documents");
 describe("language server attachment across None", () => {
   let editor, manager, documents, session, adapter, grammar;
   const uri = "file:///none-attachment/source.test";
-  const settle = async () => {
-    for (let index = 0; index < 40; index++) await Promise.resolve();
-  };
 
   beforeEach(async () => {
     const pack = await lumine.packages.activatePackage("language-text");
@@ -67,29 +64,30 @@ describe("language server attachment across None", () => {
   });
 
   it("does not stop a resumed session when its old projection is cancelled", async () => {
-    let finishPrevious;
-    adapter.getDocumentProjection = mock.fn(
-      globalThis.mockResult.sequence([
-        new Promise((resolve) => (finishPrevious = resolve)),
-        {
-          text: "fresh",
-          isCurrent: () => true,
-        },
-      ]),
-    );
+    const projecting = Promise.withResolvers();
+    const projection = Promise.withResolvers();
+    adapter.getDocumentProjection = mock.fn(() => ({ text: "fresh", isCurrent: () => true }));
+    adapter.getDocumentProjection.mock.mockImplementationOnce((_editor, { signal }) => {
+      projecting.resolve(signal);
+      return projection.promise;
+    });
     const previous = manager.attachAdapter(adapter, editor);
-    await settle();
+    const signal = await projecting.promise;
     assert.equal(adapter.getDocumentProjection.mock.callCount(), 1);
     editor.setGrammar(lumine.grammars.nullGrammar);
     editor.setGrammar(grammar);
-    await settle();
+    assert.equal(signal.aborted, true);
     await previous;
-    finishPrevious({ text: "obsolete", isCurrent: () => true });
-    await settle();
+    await manager.attachEditor.mock.calls.at(-1).result;
+    const current = documents.items.get(uri);
+    assert.equal(current.projection.text, "fresh");
+    projection.resolve({ text: "obsolete", isCurrent: () => true });
+    await documents.waitForDocumentSync(current);
+    assert.equal(documents.items.get(uri), current);
     assert.equal(manager.forget.mock.callCount(), 0);
     assert.equal(manager.stopSession.mock.callCount(), 0);
     assert.equal(manager.reportStartFailure.mock.callCount(), 0);
-    assert.equal([...documents.items.values()][0].projection.text, "fresh");
+    assert.equal(current.projection.text, "fresh");
     assert.equal(
       globalThis
         .callArgs(session.connection.notify)
@@ -109,24 +107,22 @@ describe("language server attachment across None", () => {
   });
 
   it("retires a readiness request on None even if the same grammar returns before startup", async () => {
-    let finishStartup;
-    session.ready = new Promise((resolve) => (finishStartup = resolve));
+    const startup = Promise.withResolvers();
+    session.ready = startup.promise;
     mock.method(manager, "sessionsForEditor", (item) =>
       item.getGrammar() === lumine.grammars.nullGrammar ? [] : [session],
     );
-    let previousSettled = false;
-    const previous = manager.activeSessionsForEditor(editor).then((sessions) => {
-      previousSettled = true;
-      return sessions;
-    });
+    const previous = manager.activeSessionsForEditor(editor);
     editor.setGrammar(lumine.grammars.nullGrammar);
     editor.setGrammar(grammar);
     const resumed = manager.activeSessionsForEditor(editor);
-    await settle();
-    assert.equal(previousSettled, true);
-    finishStartup();
+
+    // Cancellation must release the first caller while startup is still blocked.
     assert.deepEqual(await previous, []);
+    assert.equal(session.connection.notify.mock.callCount(), 0);
+    startup.resolve();
     assert.deepEqual(await resumed, [session]);
+    await manager.attachEditor.mock.calls.at(-1).result;
     assert.equal(
       globalThis
         .callArgs(session.connection.notify)

@@ -2,47 +2,8 @@ const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const os = require("os");
-const { Emitter } = require("lumine");
+const { makeManager, makeSession } = require("../../spec/helpers/refreshing-provider");
 const CodeLensProvider = require("../../lib/code-lens-provider");
-
-const flush = async () => {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
-};
-
-const makeManager = (session) => {
-  const emitter = new Emitter();
-  return {
-    fragments: [],
-    addCapabilityFragment(fragment) {
-      this.fragments.push(fragment);
-    },
-    allGrammarScopes: () => ["source.js"],
-    uriForEditor: (editor) => {
-      const editorPath = editor.getPath?.();
-      return editorPath ? require("../../lib/converters").pathToUri(editorPath) : null;
-    },
-    activeSessionForFeature: async () => session,
-    onDidRequestRefresh: (fn) => emitter.on("refresh", fn),
-    onDidChangeSession: (fn) => emitter.on("session", fn),
-    onDidChangeFeatures: (fn) => emitter.on("features", fn),
-    onDidChangeCapabilities: (fn) => emitter.on("capabilities", fn),
-    requestRefresh: (refreshSession, kind) =>
-      emitter.emit("refresh", { session: refreshSession, kind }),
-    changeSession: (changed, state) => emitter.emit("session", { session: changed, state }),
-  };
-};
-
-const makeSession = (respond, capabilities = {}) => ({
-  state: "running",
-  capabilities,
-  supports: () => true,
-  capabilityOptions: () => capabilities.codeLensProvider,
-  requests: [],
-  request(method, params) {
-    this.requests.push({ method, params });
-    return Promise.resolve(respond(method, params));
-  },
-});
 
 const lspLens = (row, title, extra = {}) => ({
   range: { start: { line: row, character: 0 }, end: { line: row, character: 1 } },
@@ -263,11 +224,11 @@ describe("CodeLensProvider", () => {
     );
   });
 
-  it("invalidates when the server asks for a refresh and when a session starts", async () => {
+  it("invalidates when the server asks for a refresh and when a session starts", () => {
     const manager = makeManager(makeSession(() => []));
     provider = new CodeLensProvider(manager);
     const invalidated = mock.fn();
-    provider.onDidInvalidate(invalidated);
+    const subscription = provider.onDidInvalidate(invalidated);
 
     manager.requestRefresh({}, "semanticTokens");
     assert.equal(invalidated.mock.callCount(), 0);
@@ -280,7 +241,9 @@ describe("CodeLensProvider", () => {
 
     manager.changeSession({}, "running");
     assert.equal(invalidated.mock.callCount(), 3);
-    await flush();
+    subscription.dispose();
+    manager.changeSession({}, "stopped");
+    assert.equal(invalidated.mock.callCount(), 3);
   });
 
   it("does not reuse a failed answer from another server or file", async () => {
@@ -300,37 +263,54 @@ describe("CodeLensProvider", () => {
   });
 
   it("refresh invalidates fallback results and outstanding requests", async () => {
-    let resolve;
-    const pending = new Promise((done) => {
-      resolve = done;
-    });
-    let answer = [lspLens(0, "Old")];
-    const session = makeSession(() => answer);
+    const session = makeSession(() => [lspLens(0, "Old")]);
     const manager = makeManager(session);
     provider = new CodeLensProvider(manager);
     const [oldLens] = await provider.codeLenses(editor);
-    answer = pending;
+    const reply = session.holdNextRequest();
     const result = provider.codeLenses(editor);
-    await flush();
+    assert.equal((await reply.sent).method, "textDocument/codeLens");
     manager.requestRefresh(session, "codeLens");
-    resolve([lspLens(0, "Stale")]);
+    reply.resolve([lspLens(0, "Stale")]);
     assert.equal(await result, null);
     session.request = () => Promise.reject(new Error("ContentModified"));
     assert.equal(await provider.codeLenses(editor), null);
     assert.equal(await oldLens.execute(), null);
   });
 
-  it("keeps the newest answer when requests finish in reverse order", async () => {
-    const replies = [];
-    const session = makeSession(() => new Promise((resolve) => replies.push(resolve)));
+  it("retires rendered commands and pending resolutions when the provider is disposed", async () => {
+    const session = makeSession(() => [lspLens(0, "Run"), lspLens(1, null)], {
+      codeLensProvider: { resolveProvider: true },
+    });
     provider = new CodeLensProvider(makeManager(session));
+    const [action, placeholder] = await provider.codeLenses(editor);
+    const reply = session.holdNextRequest();
+    const resolving = provider.resolveCodeLens(placeholder);
+    assert.equal((await reply.sent).method, "codeLens/resolve");
+
+    provider.dispose();
+    reply.resolve(lspLens(1, "Late"));
+    assert.equal(await resolving, null);
+    assert.equal(await action.execute(), null);
+    assert.equal(await provider.codeLenses(editor), null);
+    assert.deepEqual(
+      session.requests.map(({ method }) => method),
+      ["textDocument/codeLens", "codeLens/resolve"],
+    );
+  });
+
+  it("keeps the newest answer when requests finish in reverse order", async () => {
+    const session = makeSession();
+    provider = new CodeLensProvider(makeManager(session));
+    const old = session.holdNextRequest();
     const first = provider.codeLenses(editor);
-    await flush();
+    await old.sent;
+    const fresh = session.holdNextRequest();
     const second = provider.codeLenses(editor);
-    await flush();
-    replies[1]([lspLens(0, "Fresh")]);
+    await fresh.sent;
+    fresh.resolve([lspLens(0, "Fresh")]);
     assert.equal((await second)[0].title, "Fresh");
-    replies[0]([lspLens(0, "Stale")]);
+    old.resolve([lspLens(0, "Stale")]);
     assert.equal(await first, null);
     session.request = () => Promise.reject(new Error("ContentModified"));
     assert.equal((await provider.codeLenses(editor))[0].title, "Fresh");

@@ -2,47 +2,8 @@ const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const os = require("os");
-const { Emitter } = require("lumine");
+const { makeManager, makeSession } = require("../../spec/helpers/refreshing-provider");
 const InlayHintsProvider = require("../../lib/inlay-hints-provider");
-
-const flush = async () => {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
-};
-
-const makeManager = (session) => {
-  const emitter = new Emitter();
-  return {
-    fragments: [],
-    addCapabilityFragment(fragment) {
-      this.fragments.push(fragment);
-    },
-    allGrammarScopes: () => ["source.js"],
-    uriForEditor: (editor) => {
-      const editorPath = editor.getPath?.();
-      return editorPath ? require("../../lib/converters").pathToUri(editorPath) : null;
-    },
-    activeSessionForFeature: async () => session,
-    onDidRequestRefresh: (fn) => emitter.on("refresh", fn),
-    onDidChangeSession: (fn) => emitter.on("session", fn),
-    onDidChangeFeatures: (fn) => emitter.on("features", fn),
-    onDidChangeCapabilities: (fn) => emitter.on("capabilities", fn),
-    requestRefresh: (refreshSession, kind) =>
-      emitter.emit("refresh", { session: refreshSession, kind }),
-    changeSession: (changed, state) => emitter.emit("session", { session: changed, state }),
-    registerCapabilities: (target) => emitter.emit("capabilities", { session: target }),
-  };
-};
-
-const makeSession = (respond) => ({
-  state: "running",
-  capabilities: {},
-  supports: () => true,
-  requests: [],
-  request(method, params, options) {
-    this.requests.push({ method, params, options });
-    return Promise.resolve(respond(method, params, options));
-  },
-});
 
 const lspHint = (row, character, label, extra = {}) => ({
   position: { line: row, character },
@@ -78,16 +39,16 @@ describe("InlayHintsProvider", () => {
   });
 
   it("forwards cancellation and discards an aborted reply", async () => {
-    let respond;
-    const reply = new Promise((resolve) => (respond = resolve));
-    const session = makeSession(() => reply);
+    const session = makeSession();
+    const reply = session.holdNextRequest();
     provider = new InlayHintsProvider(makeManager(session));
     const controller = new AbortController();
     const pending = provider.inlayHints(editor, [0, 1], { signal: controller.signal });
-    await flush();
-    assert.equal(session.requests[0].options.signal, controller.signal);
+    const sent = await reply.sent;
+    assert.equal(sent.method, "textDocument/inlayHint");
+    assert.equal(sent.options.signal, controller.signal);
     controller.abort();
-    respond([lspHint(0, 0, "stale")]);
+    reply.resolve([lspHint(0, 0, "stale")]);
     assert.equal(await pending, null);
   });
 
@@ -187,39 +148,57 @@ describe("InlayHintsProvider", () => {
   });
 
   it("declines a pending answer after the server invalidates its hints", async () => {
-    let finish;
-    const pending = new Promise((resolve) => (finish = resolve));
-    const session = makeSession(() => pending);
+    const session = makeSession();
+    const pending = session.holdNextRequest();
     const manager = makeManager(session);
     provider = new InlayHintsProvider(manager);
 
     const request = provider.inlayHints(editor, [0, 2]);
-    await flush();
+    await pending.sent;
     manager.requestRefresh(session, "inlayHint");
-    finish([lspHint(0, 11, ": outdated")]);
+    pending.resolve([lspHint(0, 11, ": outdated")]);
     assert.equal(await request, null);
   });
 
+  it("drops pending hints and detaches refresh listeners on disposal", async () => {
+    const session = makeSession();
+    const manager = makeManager(session);
+    provider = new InlayHintsProvider(manager);
+    const invalidate = mock.method(provider, "invalidate");
+    const reply = session.holdNextRequest();
+    const pending = provider.inlayHints(editor, [0, 1]);
+    await reply.sent;
+
+    provider.dispose();
+    manager.requestRefresh(session, "inlayHint");
+    manager.changeSession(session, "stopped");
+    assert.equal(invalidate.mock.callCount(), 0);
+    reply.resolve([lspHint(0, 0, "stale")]);
+    assert.equal(await pending, null);
+    assert.equal(await provider.inlayHints(editor, [0, 1]), null);
+    assert.equal(session.requests.length, 1);
+  });
+
   it("expires an invalidated request while its session lookup is still pending", async () => {
-    let finish;
-    const pending = new Promise((resolve) => (finish = resolve));
+    const pending = Promise.withResolvers();
     const session = makeSession(() => [lspHint(0, 11, ": outdated")]);
     const manager = makeManager(session);
-    mock.method(manager, "activeSessionForFeature", () => pending);
+    const lookup = mock.method(manager, "activeSessionForFeature", () => pending.promise);
     provider = new InlayHintsProvider(manager);
 
     const request = provider.inlayHints(editor, [0, 2]);
+    assert.equal(lookup.mock.callCount(), 1);
     manager.requestRefresh(session, "inlayHint");
-    finish(session);
+    pending.resolve(session);
     assert.equal(await request, null);
     assert.deepEqual(session.requests, []);
   });
 
-  it("invalidates when the server asks for a refresh and when a session starts", async () => {
+  it("invalidates when the server asks for a refresh and when a session starts", () => {
     const manager = makeManager(makeSession(() => []));
     provider = new InlayHintsProvider(manager);
     const invalidated = mock.fn();
-    provider.onDidInvalidate(invalidated);
+    const subscription = provider.onDidInvalidate(invalidated);
 
     manager.requestRefresh({}, "semanticTokens");
     assert.equal(invalidated.mock.callCount(), 0);
@@ -235,8 +214,10 @@ describe("InlayHintsProvider", () => {
 
     // A capability registered after startup was absent when the consumer last
     // asked, so it concluded the server could not serve hints at all.
-    manager.registerCapabilities({});
+    manager.changeCapabilities({});
     assert.equal(invalidated.mock.callCount(), 4);
-    await flush();
+    subscription.dispose();
+    manager.changeSession({}, "stopped");
+    assert.equal(invalidated.mock.callCount(), 4);
   });
 });

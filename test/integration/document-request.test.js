@@ -155,78 +155,77 @@ describe("synchronized document requests", () => {
     assert.equal(session.request.mock.callCount(), 0);
   });
 
-  it("retires startup requests across None and the same restored grammar", async () => {
+  const useTextEditor = async (t) => {
     const pack = await lumine.packages.activatePackage("language-text");
     await pack.resourceLoadPromise;
     editor = lumine.workspace.buildTextEditor();
+    t.after(() => editor.destroy());
     editor.setText("current");
     document.editor = editor;
-    const grammar = editor.getGrammar();
-    let finishStartup;
-    manager.activeSessionsForEditor.mock.mockImplementation(
-      globalThis.mockResult.sequence([
-        new Promise((resolve) => (finishStartup = resolve)),
-        Promise.resolve([session]),
-      ]),
-    );
-    const previous = request().then(
-      (response) => ({ response }),
-      (error) => ({ error }),
-    );
+    return editor.getGrammar();
+  };
+
+  it("retires startup requests across None and the same restored grammar", async (t) => {
+    const grammar = await useTextEditor(t);
+    const startup = Promise.withResolvers();
+    manager.activeSessionsForEditor.mock.mockImplementationOnce(() => startup.promise);
+    const previous = request();
+    assert.equal(manager.activeSessionsForEditor.mock.callCount(), 1);
     editor.setGrammar(lumine.grammars.nullGrammar);
     editor.setGrammar(grammar);
+    await assert.rejects(previous, { name: "AbortError", code: "IDE_DOCUMENT_CHANGED" });
+    assert.equal(session.request.mock.callCount(), 0);
+
     const resumed = await request();
     assert.deepEqual(resumed.result, { text: "expanded" });
-    finishStartup([session]);
-    const outcome = await previous;
-    assert.equal(outcome.error?.name, "AbortError");
+    startup.resolve([session]);
+    await startup.promise;
+    assert.equal(resumed.isCurrent(), true);
     assert.equal(session.request.mock.callCount(), 1);
-    editor.destroy();
   });
 
-  it("cancels an uncooperative sync wait as soon as the editor selects None", async () => {
-    const pack = await lumine.packages.activatePackage("language-text");
-    await pack.resourceLoadPromise;
-    editor = lumine.workspace.buildTextEditor();
-    editor.setText("current");
-    document.editor = editor;
-    const result = new Promise(() => {});
-    session.waitForDocumentSync.mock.mockImplementation(() => result);
-    const previous = request().catch((error) => error);
-    for (let index = 0; index < 10; index++) await Promise.resolve();
-    assert.notEqual(session.waitForDocumentSync.mock.callCount(), 0);
+  it("cancels an uncooperative sync wait as soon as the editor selects None", async (t) => {
+    await useTextEditor(t);
+    const syncing = Promise.withResolvers();
+    const ready = Promise.withResolvers();
+    session.waitForDocumentSync.mock.mockImplementationOnce((_document, signal) => {
+      syncing.resolve(signal);
+      return ready.promise;
+    });
+    const previous = request();
+    const signal = await syncing.promise;
+    assert.equal(session.waitForDocumentSync.mock.callCount(), 1);
     editor.setGrammar(lumine.grammars.nullGrammar);
-    assert.equal((await previous).code, "IDE_DOCUMENT_CHANGED");
+    assert.equal(signal.aborted, true);
+    await assert.rejects(previous, { code: "IDE_DOCUMENT_CHANGED" });
+    ready.resolve();
+    await ready.promise;
     assert.equal(session.request.mock.callCount(), 0);
-    editor.destroy();
   });
 
-  it("rejects a late server result after None and allows a fresh invocation", async () => {
-    const pack = await lumine.packages.activatePackage("language-text");
-    await pack.resourceLoadPromise;
-    editor = lumine.workspace.buildTextEditor();
-    editor.setText("current");
-    document.editor = editor;
-    const grammar = editor.getGrammar();
-    let finishPrevious;
-    session.request.mock.mockImplementation(
-      globalThis.mockResult.sequence([
-        new Promise((resolve) => (finishPrevious = resolve)),
-        Promise.resolve({ text: "fresh" }),
-      ]),
-    );
-    const previous = request().catch((error) => error);
-    for (let index = 0; index < 20; index++) await Promise.resolve();
+  it("rejects a late server result after None and allows a fresh invocation", async (t) => {
+    const grammar = await useTextEditor(t);
+    const sent = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    session.request.mock.mockImplementation(async () => ({ text: "fresh" }));
+    session.request.mock.mockImplementationOnce((_method, _params, { signal }) => {
+      sent.resolve(signal);
+      return response.promise;
+    });
+    const previous = request();
+    const previousSignal = await sent.promise;
     assert.equal(session.request.mock.callCount(), 1);
-    const previousSignal = session.request.mock.calls[0].arguments[2].signal;
     editor.setGrammar(lumine.grammars.nullGrammar);
     editor.setGrammar(grammar);
     assert.equal(previousSignal.aborted, true);
-    assert.deepEqual((await request()).result, { text: "fresh" });
-    finishPrevious({ text: "late" });
-    assert.equal((await previous).code, "IDE_DOCUMENT_CHANGED");
+    await assert.rejects(previous, { code: "IDE_DOCUMENT_CHANGED" });
+
+    const fresh = await request();
+    assert.deepEqual(fresh.result, { text: "fresh" });
+    response.resolve({ text: "late" });
+    await response.promise;
+    assert.equal(fresh.isCurrent(), true);
     assert.equal(session.request.mock.callCount(), 2);
-    editor.destroy();
   });
 
   it("finds a retained source owner through its canonical wire URI", async () => {

@@ -1,16 +1,13 @@
 const useClock = require("../../spec/helpers/use-clock");
 const { describe, beforeEach, afterEach, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { setImmediate } = require("node:timers/promises");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const Manager = require("../../lib/language-server-manager");
 const C = require("../../lib/converters");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
-
-const flush = async () => {
-  for (let tick = 0; tick < 30; tick++) await Promise.resolve();
-};
 
 describe("Staged file operation preparations", () => {
   let manager, directory, editors;
@@ -86,6 +83,23 @@ describe("Staged file operation preparations", () => {
     return session;
   };
 
+  const pendingSession = (editor) => {
+    const sent = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    const session = sessionFor((_method, _params, { signal }) => {
+      sent.resolve(signal);
+      return reply.promise;
+    }, editor);
+    return {
+      session,
+      sent: sent.promise,
+      respond(edit) {
+        reply.resolve(edit);
+        return reply.promise;
+      },
+    };
+  };
+
   it("stages raw edits without opening targets or preflighting until commit", async () => {
     const target = file("closed.test");
     const notebookPath = path.join(directory, "virtual.ipynb");
@@ -157,18 +171,19 @@ describe("Staged file operation preparations", () => {
 
   it("abandons an ignored cancellation immediately and discards the late reply", async () => {
     const target = file("cancelled.test");
-    const reply = Promise.withResolvers();
-    const session = sessionFor(() => reply.promise);
+    const request = pendingSession();
     const controller = new AbortController();
     const warning = mock.method(lumine.notifications, "addWarning", () => {});
     const apply = mock.method(manager.workspaceEdits, "applyWorkspaceEdits");
     const pending = manager.prepareRenameFiles(payload(controller.signal));
 
+    const signal = await request.sent;
+    assert.equal(signal.aborted, false);
     controller.abort();
     assert.equal(await pending, false);
-    assert.equal(session.request.mock.calls.at(-1).arguments[2].signal.aborted, true);
-    reply.resolve(editFor(target));
-    await flush();
+    assert.equal(signal.aborted, true);
+    await request.respond(editFor(target));
+    assert.equal(fs.readFileSync(target, "utf8"), "original\n");
     assert.equal(apply.mock.callCount(), 0);
     assert.equal(warning.mock.callCount(), 0);
     assert.equal(manager.fileOperations.preparations.size, 0);
@@ -195,7 +210,9 @@ describe("Staged file operation preparations", () => {
     });
 
     assert.equal(await manager.prepareRenameFiles(payload(controller.signal)), false);
-    await flush();
+    // Leave the rejection unhandled by the test. Node reports an unobserved
+    // rejection at the turn boundary if the preparation failed to consume it.
+    await setImmediate();
     assert.equal(manager.fileOperations.preparations.size, 0);
   });
 
@@ -267,16 +284,22 @@ describe("Staged file operation preparations", () => {
     sessionFor(async () => editFor(target));
     const stage = await manager.prepareRenameFiles(payload());
     const acquisition = Promise.withResolvers();
-    mock.method(manager.workspaceEdits, "editorForWorkspaceEdit", () => acquisition.promise);
+    const acquiring = Promise.withResolvers();
+    mock.method(manager.workspaceEdits, "editorForWorkspaceEdit", () => {
+      acquiring.resolve();
+      return acquisition.promise;
+    });
     const editor = lumine.workspace.buildTextEditor();
     editor.setText("original\n");
     editors.push(editor);
+    const revision = editor.getBuffer().getTextRevision();
     const committed = stage.commit();
-    await flush();
+    await acquiring.promise;
     stage.dispose();
     acquisition.resolve(editor);
 
     assert.equal(await committed, false);
+    assert.equal(editor.getBuffer().getTextRevision(), revision);
     assert.equal(editor.getText(), "original\n");
   });
 
@@ -284,13 +307,19 @@ describe("Staged file operation preparations", () => {
     const target = file("path-guard.test");
     sessionFor(async () => editFor(target));
     const inspection = Promise.withResolvers();
-    manager.setFileOperationsExecutor({ inspect: () => inspection.promise });
+    const inspecting = Promise.withResolvers();
+    manager.setFileOperationsExecutor({
+      inspect() {
+        inspecting.resolve();
+        return inspection.promise;
+      },
+    });
     const stage = await manager.prepareRenameFiles(payload());
     let current = true;
     const warning = mock.method(lumine.notifications, "addWarning", () => {});
     const workspaceOpen = mock.method(lumine.workspace, "open");
     const committed = stage.commit({ isCurrent: () => current });
-    await flush();
+    await inspecting.promise;
     current = false;
     inspection.resolve([{ path: target, status: "file" }]);
 
@@ -304,6 +333,7 @@ describe("Staged file operation preparations", () => {
   it("keeps cancellation with an Error reason quiet immediately before text mutation", async () => {
     const editor = await open("cancel-before-mutation.test");
     const controller = new AbortController();
+    const revision = editor.getBuffer().getTextRevision();
     const session = sessionFor(async () => editFor(editor.getPath()), editor);
     session.restoreDocumentText = (text) => {
       controller.abort(new Error("User cancelled"));
@@ -315,6 +345,7 @@ describe("Staged file operation preparations", () => {
 
     assert.equal(await stage.commit(), false);
     assert.equal(editor.getText(), "original\n");
+    assert.equal(editor.getBuffer().getTextRevision(), revision);
     assert.equal(warning.mock.callCount(), 0);
     assert.equal(error.mock.callCount(), 0);
   });
@@ -323,11 +354,13 @@ describe("Staged file operation preparations", () => {
     const editor = await open("cancel-mixed-preparation.test");
     const controller = new AbortController();
     const uri = C.pathToUri(editor.getPath());
+    const revision = editor.getBuffer().getTextRevision();
     const session = sessionFor(
       async () => ({
         documentChanges: [
           { kind: "create", uri: C.pathToUri(path.join(directory, "already-created.test")) },
           { textDocument: { uri }, edits: editFor(editor.getPath()).changes[uri] },
+          { kind: "create", uri: C.pathToUri(path.join(directory, "after-cancellation.test")) },
         ],
       }),
       editor,
@@ -338,7 +371,7 @@ describe("Staged file operation preparations", () => {
     };
     const result = { status: "skipped", effects: [] };
     const plan = {
-      describe: () => [{ status: "skip" }],
+      describe: () => [{ status: "skip" }, { status: "apply" }],
       executeNext: mock.fn(async () => result),
       dispose: mock.fn(),
     };
@@ -348,7 +381,11 @@ describe("Staged file operation preparations", () => {
 
     assert.equal(await stage.commit(), false);
     assert.equal(editor.getText(), "original\n");
+    assert.equal(editor.getBuffer().getTextRevision(), revision);
     assert.equal(error.mock.callCount(), 0);
+    assert.equal(controller.signal.aborted, true);
+    // Only the skipped resource before the cancelled text edit reached the executor.
+    assert.equal(plan.executeNext.mock.callCount(), 1);
     assert.equal(plan.dispose.mock.callCount(), 1);
   });
 
@@ -359,29 +396,32 @@ describe("Staged file operation preparations", () => {
         const editor = await open(`timeout-${kind}-${stalled}.test`);
 
         using clock = useClock(t);
-        const firstReply = Promise.withResolvers();
-        const secondReply = Promise.withResolvers();
-        const first = sessionFor(() => firstReply.promise, editor);
-        const second = sessionFor(() => secondReply.promise, editor);
+        const revision = editor.getBuffer().getTextRevision();
+        const first = pendingSession(editor);
+        const second = pendingSession(editor);
         const warning = mock.method(lumine.notifications, "addWarning", () => {});
         const pending = manager[`will${kind}Files`](payload());
+        const signal = await first.sent;
         clock.tick(600);
         if (stalled === "second") {
-          firstReply.resolve(editFor(editor.getPath()));
-          await flush();
-          assert.notEqual(second.request.mock.callCount(), 0);
+          first.respond(editFor(editor.getPath()));
+          assert.equal(await second.sent, signal);
         }
+        assert.equal(signal.aborted, false);
         clock.tick(400);
 
         assert.equal(await pending, false);
-        assert.equal(first.request.mock.calls.at(-1).arguments[2].signal.aborted, true);
+        assert.equal(signal.aborted, true);
         assert.equal(warning.mock.callCount(), 1);
         assert.ok(
           warning.mock.calls.at(-1).arguments[1].detail.includes("timed out after 1 second"),
         );
-        firstReply.resolve(editFor(editor.getPath()));
-        secondReply.resolve(editFor(editor.getPath()));
-        await flush();
+        const late = stalled === "first" ? first : second;
+        await late.respond(editFor(editor.getPath()));
+        assert.equal(second.session.request.mock.callCount(), stalled === "first" ? 0 : 1);
+        assert.equal(manager.fileOperations.preparations.size, 0);
+        assert.equal(warning.mock.callCount(), 1);
+        assert.equal(editor.getBuffer().getTextRevision(), revision);
         assert.equal(editor.getText(), "original\n");
       });
     }
@@ -389,14 +429,16 @@ describe("Staged file operation preparations", () => {
 
   it("invalidates an outstanding preparation when the manager deactivates", async () => {
     const editor = await open("deactivated.test");
-    const reply = Promise.withResolvers();
-    sessionFor(() => reply.promise, editor);
+    const revision = editor.getBuffer().getTextRevision();
+    const request = pendingSession(editor);
     const pending = manager.prepareRenameFiles(payload());
+    const signal = await request.sent;
     await manager.deactivate();
 
     assert.equal(await pending, false);
-    reply.resolve(editFor(editor.getPath()));
-    await flush();
+    assert.equal(signal.aborted, true);
+    await request.respond(editFor(editor.getPath()));
+    assert.equal(editor.getBuffer().getTextRevision(), revision);
     assert.equal(editor.getText(), "original\n");
   });
 });
