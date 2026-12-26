@@ -1,10 +1,6 @@
+const useClock = require("../../spec/helpers/use-clock");
 const { describe, mock, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-let clock;
-beforeEach((t) => {
-  clock = t.mock.timers;
-  clock.enable({ apis: ["Date", "setTimeout", "setInterval"] });
-});
 const path = require("node:path");
 
 const deferred = () => {
@@ -183,7 +179,9 @@ describe("session controller physical process ownership", () => {
     assert.equal(manager.ownedSessions.has(session), false);
   });
 
-  it("retries the current failure after an obsolete child fails during a manual restart", async () => {
+  it("retries the current failure after an obsolete child fails during a manual restart", async (t) => {
+    using clock = useClock(t);
+
     const resolving = deferred();
     const start = mock.method(Session.prototype, "start", async function () {
       childStarted(this);

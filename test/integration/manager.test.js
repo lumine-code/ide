@@ -1,11 +1,7 @@
+const useClock = require("../../spec/helpers/use-clock");
 const { describe, it, mock, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-let clock;
-beforeEach((t) => {
-  clock = t.mock.timers;
-  clock.enable({ apis: ["Date", "setTimeout", "setInterval"] });
-});
 const path = require("path");
 const LanguageServerManager = require("../../lib/language-server-manager");
 const ServerSession = require("../../lib/server-session");
@@ -896,7 +892,9 @@ describe("LanguageServerManager session lifetime", () => {
   });
   afterEach(async () => manager.deactivate());
 
-  it("reclaims a session rooted outside the project once its last editor closes", () => {
+  it("reclaims a session rooted outside the project once its last editor closes", (t) => {
+    using clock = useClock(t);
+
     // What opening a lone file with no project folder produces: the root is
     // the file's own directory, so nothing will ever ask for this session
     // again.
@@ -907,7 +905,9 @@ describe("LanguageServerManager session lifetime", () => {
     assert.equal(manager.sessions.size, 0);
   });
 
-  it("reclaims one that cannot be stopped without rejecting at nobody", async () => {
+  it("reclaims one that cannot be stopped without rejecting at nobody", async (t) => {
+    using clock = useClock(t);
+
     // The reclaim runs from a timer, so a rejection here reaches no caller and
     // would be reported to the user as an unhandled one instead.
     mock.method(console, "error", () => {});
@@ -925,7 +925,9 @@ describe("LanguageServerManager session lifetime", () => {
     assert.notEqual(console.error.mock.callCount(), 0);
   });
 
-  it("keeps a session rooted at a project path warm", () => {
+  it("keeps a session rooted at a project path warm", (t) => {
+    using clock = useClock(t);
+
     const [root] = lumine.project.getPaths();
     assert.notEqual(root, undefined);
     const session = sessionAt(root);
@@ -936,7 +938,9 @@ describe("LanguageServerManager session lifetime", () => {
     assert.equal(manager.sessions.size, 1);
   });
 
-  it("keeps a session whose documents came back before the grace period", () => {
+  it("keeps a session whose documents came back before the grace period", (t) => {
+    using clock = useClock(t);
+
     const session = sessionAt(path.join(path.sep, "tmp", "loose"));
     manager.didCloseDocument(session);
     // A save under a new name closes and reopens the document.
@@ -1025,7 +1029,9 @@ describe("LanguageServerManager session lifetime", () => {
     );
   });
 
-  it("keeps a workspace-scoped session warm although its own root left", () => {
+  it("keeps a workspace-scoped session warm although its own root left", (t) => {
+    using clock = useClock(t);
+
     const session = sessionAt(path.join(path.sep, "tmp", "gone"));
     session.adapter.sessionScope = "workspace";
     assert.ok(lumine.project.getPaths().length > 0);
@@ -1955,7 +1961,9 @@ describe("LanguageServerManager restart", () => {
     assert.equal(session.failureCount, 1);
   });
 
-  it("gives up on a server that dies on every start", async () => {
+  it("gives up on a server that dies on every start", async (t) => {
+    using clock = useClock(t);
+
     // The failure run used to live on the session, and a restart replaces the
     // session, so the run was never longer than one: the status bar read
     // "failed", the details read "restarted 1×", and the limit was never
@@ -2028,7 +2036,9 @@ describe("LanguageServerManager restart", () => {
     assert.equal(replacement.failureCount, 0);
   });
 
-  it("gives a server that stayed up its retries back", () => {
+  it("gives a server that stayed up its retries back", (t) => {
+    using clock = useClock(t);
+
     // A crash after hours of work is not the same incident as the one before
     // it, and counting them together would retire a server over an afternoon
     // weeks earlier.
@@ -2045,7 +2055,9 @@ describe("LanguageServerManager restart", () => {
     assert.equal(session.failureCount, 1);
   });
 
-  it("holds a server that only just started to its remaining retries", () => {
+  it("holds a server that only just started to its remaining retries", (t) => {
+    using clock = useClock(t);
+
     lumine.config.set("ide.restartLimit", 3);
     const session = failedSession({ failureCount: 3, runningSince: Date.now() });
     registerFakeSession(manager, session);
@@ -2077,7 +2089,9 @@ describe("LanguageServerManager restart", () => {
     assert.equal(session.failureCount, 1);
   });
 
-  it("drops a pending retry when the session is forgotten", () => {
+  it("drops a pending retry when the session is forgotten", (t) => {
+    using clock = useClock(t);
+
     lumine.config.set("ide.restartLimit", 3);
     const session = failedSession();
     registerFakeSession(manager, session);
@@ -2623,7 +2637,9 @@ describe("LanguageServerManager restart", () => {
     );
   });
 
-  it("does not let an automatic retry downgrade a configuration restart", async () => {
+  it("does not let an automatic retry downgrade a configuration restart", async (t) => {
+    using clock = useClock(t);
+
     const resolution = deferred();
     const adapter = {
       id: "test",
@@ -2665,7 +2681,9 @@ describe("LanguageServerManager restart", () => {
     assert.equal(replacement.launch.command, "configured-server");
   });
 
-  it("ignores an old retry timer after a healthy manual replacement is running", async () => {
+  it("ignores an old retry timer after a healthy manual replacement is running", async (t) => {
+    using clock = useClock(t);
+
     const resolution = deferred();
     const adapter = {
       id: "test",

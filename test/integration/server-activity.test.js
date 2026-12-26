@@ -1,11 +1,7 @@
+const useClock = require("../../spec/helpers/use-clock");
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-let clock;
-beforeEach((t) => {
-  clock = t.mock.timers;
-  clock.enable({ apis: ["Date", "setTimeout", "setInterval"] });
-});
 const ServerActivity = require("../../lib/server-activity");
 const LanguageServerManager = require("../../lib/language-server-manager");
 const makeBusySignal = require("../../spec/helpers/busy-signal");
@@ -74,7 +70,9 @@ describe("Language server activity", () => {
     assert.deepEqual(signal.entries(), []);
   });
 
-  it("suppresses quick requests and shows the latest details after the delay", () => {
+  it("suppresses quick requests and shows the latest details after the delay", (t) => {
+    using clock = useClock(t);
+
     const quick = activity.begin(session, "quick", { title: "Hover", delay: 400 });
     quick.dispose();
     const slow = activity.begin(session, "slow", { title: "References", delay: 400 });
@@ -86,7 +84,9 @@ describe("Language server activity", () => {
     assert.equal(signal.created, 1);
   });
 
-  it("preserves start time when percentage or clickability changes", () => {
+  it("preserves start time when percentage or clickability changes", (t) => {
+    using clock = useClock(t);
+
     const cancel = mock.fn();
     const task = activity.begin(session, "a", {
       title: "Indexing",
@@ -156,7 +156,9 @@ describe("Language server activity", () => {
     assert.equal(signal.entries().length, 1);
   });
 
-  it("clears one session including its delayed work and disposes global work", () => {
+  it("clears one session including its delayed work and disposes global work", (t) => {
+    using clock = useClock(t);
+
     activity.begin(session, "active", { title: "Indexing" });
     activity.begin(session, "delayed", { title: "References", delay: 400 });
     const other = { adapter: session.adapter };
@@ -259,7 +261,9 @@ describe("Language server progress adapter", () => {
     assert.equal(signal.entries().length, 1);
   });
 
-  it("merges client-owned progress into the request and preserves its cancellation policy", () => {
+  it("merges client-owned progress into the request and preserves its cancellation policy", (t) => {
+    using clock = useClock(t);
+
     const cancel = mock.fn();
     session.clientProgressTokens.set("a", { title: "References", cancellable: false, cancel });
     const task = manager.beginActivity(session, "a", {
@@ -278,7 +282,9 @@ describe("Language server progress adapter", () => {
     assert.equal(signal.providers.size, 0);
   });
 
-  it("creates explicit progress for a client token without a fallback task", () => {
+  it("creates explicit progress for a client token without a fallback task", (t) => {
+    using clock = useClock(t);
+
     const cancel = mock.fn();
     session.clientProgressTokens.set("a", { title: "Checking", cancellable: true, cancel });
     send(
@@ -292,7 +298,9 @@ describe("Language server progress adapter", () => {
     assert.equal(session.notify.mock.callCount(), 0);
   });
 
-  it("ignores late progress for retired requests", () => {
+  it("ignores late progress for retired requests", (t) => {
+    using clock = useClock(t);
+
     session.retiredProgressTokens.add("a");
     send(manager, progress(session, "a", { kind: "begin", title: "Too late" }));
     clock.tick(400);
@@ -300,7 +308,9 @@ describe("Language server progress adapter", () => {
     assert.equal(session.progressTitles.size, 0);
   });
 
-  it("ignores generated client tokens even after their retirement tombstone is evicted", () => {
+  it("ignores generated client tokens even after their retirement tombstone is evicted", (t) => {
+    using clock = useClock(t);
+
     for (const token of ["ide-request-evicted", "ide-start-evicted"]) {
       send(manager, progress(session, token, { kind: "begin", title: "Too late" }));
     }
@@ -331,7 +341,9 @@ describe("Language server progress adapter", () => {
     assert.equal(session.progressTitles.size, 0);
   });
 
-  it("tracks slow server preparation before a session exists", async () => {
+  it("tracks slow server preparation before a session exists", async (t) => {
+    using clock = useClock(t);
+
     const controller = manager.createController(
       session.adapter,
       require("path").resolve("activity-project"),
@@ -353,7 +365,9 @@ describe("Language server progress adapter", () => {
     assert.equal(manager.activity.operations.size, 0);
   });
 
-  it("clears failed preparation and replays it when the service arrives late", async () => {
+  it("clears failed preparation and replays it when the service arrives late", async (t) => {
+    using clock = useClock(t);
+
     const controller = manager.createController(
       session.adapter,
       require("path").resolve("activity-project"),

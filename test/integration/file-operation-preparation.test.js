@@ -1,10 +1,6 @@
+const useClock = require("../../spec/helpers/use-clock");
 const { describe, beforeEach, afterEach, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
-let clock;
-beforeEach((t) => {
-  clock = t.mock.timers;
-  clock.enable({ apis: ["Date", "setTimeout", "setInterval"] });
-});
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -209,7 +205,10 @@ describe("Staged file operation preparations", () => {
   });
 
   it("keeps an oversized timeout inside the timer's supported range", async (t) => {
-    const schedule = t.mock.method(window, "setTimeout");
+    using clock = useClock(t);
+
+    const schedule = t.mock.fn(window.setTimeout);
+    window.setTimeout = schedule;
     lumine.config.set("ide.fileOperationPreparationTimeout", 1000000000);
     sessionFor(() => new Promise(() => {}));
     const pending = manager.prepareRenameFiles(payload());
@@ -360,9 +359,11 @@ describe("Staged file operation preparations", () => {
 
   for (const kind of ["Create", "Rename", "Delete"]) {
     for (const stalled of ["first", "second"]) {
-      it(`bounds the whole ${kind.toLowerCase()} preparation while the ${stalled} server stalls`, async () => {
+      it(`bounds the whole ${kind.toLowerCase()} preparation while the ${stalled} server stalls`, async (t) => {
         lumine.config.set("ide.fileOperationPreparationTimeout", 1);
         const editor = await open(`timeout-${kind}-${stalled}.test`);
+
+        using clock = useClock(t);
         const firstReply = deferred();
         const secondReply = deferred();
         const first = sessionFor(() => firstReply.promise, editor);

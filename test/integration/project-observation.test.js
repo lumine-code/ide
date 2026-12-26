@@ -1,11 +1,7 @@
+const useClock = require("../../spec/helpers/use-clock");
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-let clock;
-beforeEach((t) => {
-  clock = t.mock.timers;
-  clock.enable({ apis: ["Date", "setTimeout", "setInterval"] });
-});
 const path = require("path");
 const LanguageServerManager = require("../../lib/language-server-manager");
 const ServerSession = require("../../lib/server-session");
@@ -37,7 +33,7 @@ describe("project observation before language server scans", () => {
   };
   const ready = (root) => watches.get(root).resolve(watches.get(root).handle);
   const begin = () => manager.ensureSession(adapter, rootA);
-  const afterGrace = async (starting) => {
+  const afterGrace = async (clock, starting) => {
     await flush();
     clock.tick(5000);
     await flush();
@@ -105,7 +101,9 @@ describe("project observation before language server scans", () => {
     assert.equal(restart.mock.callCount(), 0);
   });
 
-  it("bounds the initial grace to five seconds", async () => {
+  it("bounds the initial grace to five seconds", async (t) => {
+    using clock = useClock(t);
+
     const starting = begin();
     await flush();
     clock.tick(4999);
@@ -129,10 +127,12 @@ describe("project observation before language server scans", () => {
     assert.equal(restart.mock.callCount(), 0);
   });
 
-  it("restarts one degraded generation once when its watches later become ready", async () => {
+  it("restarts one degraded generation once when its watches later become ready", async (t) => {
+    using clock = useClock(t);
+
     adapter.sessionScope = "workspace";
     roots = [rootA, rootB];
-    const session = await afterGrace(begin());
+    const session = await afterGrace(clock, begin());
     ready(rootA);
     ready(rootB);
     await flush();
@@ -144,7 +144,9 @@ describe("project observation before language server scans", () => {
     assert.equal(start.mock.callCount(), 2);
   });
 
-  it("does not restart if readiness arrived before the delayed server resolution finished", async () => {
+  it("does not restart if readiness arrived before the delayed server resolution finished", async (t) => {
+    using clock = useClock(t);
+
     const resolved = deferred();
     adapter.resolveServer.mock.mockImplementation(() => resolved.promise);
     const starting = begin();
@@ -159,13 +161,15 @@ describe("project observation before language server scans", () => {
     assert.equal(restart.mock.callCount(), 0);
   });
 
-  it("keeps late recovery when an unrelated advertised folder leaves during startup settlement", async () => {
+  it("keeps late recovery when an unrelated advertised folder leaves during startup settlement", async (t) => {
+    using clock = useClock(t);
+
     adapter.sessionScope = "workspace";
     roots = [rootA, rootB, rootC];
     manager.knownRoots = [...roots];
     ready(rootA);
     ready(rootC);
-    const session = await afterGrace(begin());
+    const session = await afterGrace(clock, begin());
     const settling = deferred();
     session.ready = settling.promise;
     ready(rootB);
@@ -181,8 +185,10 @@ describe("project observation before language server scans", () => {
     await restart.mock.calls.at(-1).result;
   });
 
-  it("does not recover a removed root or a canceled session", async () => {
-    await afterGrace(begin());
+  it("does not recover a removed root or a canceled session", async (t) => {
+    using clock = useClock(t);
+
+    await afterGrace(clock, begin());
     roots = [];
     await manager.projectPathsChanged();
     ready(rootA);
@@ -190,23 +196,29 @@ describe("project observation before language server scans", () => {
     assert.equal(restart.mock.callCount(), 0);
   });
 
-  it("does not restart when a timed-out watch ultimately fails", async () => {
-    await afterGrace(begin());
+  it("does not restart when a timed-out watch ultimately fails", async (t) => {
+    using clock = useClock(t);
+
+    await afterGrace(clock, begin());
     watches.get(rootA).reject(new Error("watch unavailable"));
     await flush();
     assert.equal(restart.mock.callCount(), 0);
   });
 
-  it("does not revive a canceled degraded session when its watch becomes ready", async () => {
-    const session = await afterGrace(begin());
+  it("does not revive a canceled degraded session when its watch becomes ready", async (t) => {
+    using clock = useClock(t);
+
+    const session = await afterGrace(clock, begin());
     manager.cancelController(manager.controllerForSession(session));
     ready(rootA);
     await flush();
     assert.equal(restart.mock.callCount(), 0);
   });
 
-  it("ignores a late ready from a replaced watch at the same path", async () => {
-    await afterGrace(begin());
+  it("ignores a late ready from a replaced watch at the same path", async (t) => {
+    using clock = useClock(t);
+
+    await afterGrace(clock, begin());
     const oldWatch = watches.get(rootA);
     const directory = directories.get(rootA);
     watch(rootA);
@@ -287,7 +299,9 @@ describe("project observation before language server scans", () => {
     assert.equal(restart.mock.callCount(), 0);
   });
 
-  it("recovers once after announcing a folder whose readiness exceeded the grace", async () => {
+  it("recovers once after announcing a folder whose readiness exceeded the grace", async (t) => {
+    using clock = useClock(t);
+
     adapter.sessionScope = "workspace";
     ready(rootA);
     const session = await begin();
