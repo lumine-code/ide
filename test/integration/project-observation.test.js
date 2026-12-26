@@ -75,6 +75,42 @@ describe("project observation before language server scans", () => {
   });
   afterEach(async () => manager.deactivate());
 
+  it("observes many workspace roots in a batch and rejects a replaced directory", async () => {
+    adapter.sessionScope = "workspace";
+    roots = Array.from({ length: 64 }, (_, index) => path.resolve(`project-${index}`));
+    for (const root of roots) watch(root);
+    const pending = manager.awaitProjectWatching(
+      { adapter, waitForChange: async (_, __, ready) => ({ stale: false, value: await ready }) },
+      roots,
+      1,
+      1,
+    );
+    const replaced = roots.at(-1);
+    directories.set(replaced, { getPath: () => replaced });
+    for (const root of roots) ready(root);
+    const result = await pending;
+    assert.equal(result.stale, true);
+    assert.deepEqual(
+      result.observations.map((record) => record.root),
+      roots,
+    );
+    assert.equal(lumine.project.getWatcherPromise.mock.callCount(), roots.length);
+    assert.ok(lumine.project.getDirectories.mock.callCount() < roots.length);
+  });
+
+  it("keeps overlapping ancestors and descendants in project order across root changes", () => {
+    const child = path.join(rootA, "nested");
+    const nested = path.join(child, "deeper");
+    const file = path.join(nested, "file.test");
+    roots = [rootB, nested, rootA, rootA + "-sibling"];
+    assert.deepEqual(manager.projectRootsForFolders([child]), [nested, rootA]);
+    assert.equal(manager.rootForPath(file, adapter), nested);
+    roots[1] = rootC;
+    assert.equal(manager.rootForPath(file, adapter), rootA);
+    roots = [rootB, child];
+    assert.equal(manager.rootForPath(file, adapter), child);
+  });
+
   it("waits before resolving or starting and ignores unrelated project roots", async () => {
     roots = [rootA, rootB];
     const starting = begin();
