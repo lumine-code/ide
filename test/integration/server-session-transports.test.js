@@ -69,8 +69,8 @@ it("prepares Windows batch servers through cmd.exe with escaped arguments", () =
   assert.equal(prepared.options.shell, false);
 });
 
-it("restarts a Windows .cmd server whose launcher exited gracefully", async () => {
-  if (process.platform !== "win32") return;
+it("restarts a Windows .cmd server whose launcher exited gracefully", async (t) => {
+  if (process.platform !== "win32") return t.skip("Requires Windows");
   const batch = path.join(fixture.tempDir, "fake-server.cmd");
   fs.writeFileSync(batch, `@echo off\r\n"${process.execPath}" "${FIXTURE}" %*\r\n`);
   const launch = {
@@ -108,8 +108,8 @@ it("restarts a Windows .cmd server whose launcher exited gracefully", async () =
 it(
   "restarts a Windows .cmd server after its descendant releases the listening port",
   { timeout: 15_000 },
-  async () => {
-    if (process.platform !== "win32") return;
+  async (t) => {
+    if (process.platform !== "win32") return t.skip("Requires Windows");
     const batch = createControlledBatch();
     const addressFile = path.join(fixture.tempDir, "first-port");
     const replacementAddressFile = path.join(fixture.tempDir, "replacement-port");
@@ -148,8 +148,8 @@ it(
 it(
   "keeps ownership when the Windows launcher exits but taskkill cannot verify the tree",
   { timeout: 15_000 },
-  async () => {
-    if (process.platform !== "win32") return;
+  async (t) => {
+    if (process.platform !== "win32") return t.skip("Requires Windows");
     const batch = createControlledBatch();
     const addressFile = path.join(fixture.tempDir, "owned-port");
     const session = new ServerSession(

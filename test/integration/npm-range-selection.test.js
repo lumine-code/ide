@@ -12,14 +12,7 @@ describe("Managed npm companion version ranges through the IDE service", () => {
 
   beforeEach(async () => {
     for (const method of ["openExternal", "openPath", "showItemInFolder", "openApplication"])
-      mock.method(
-        lumine.shell,
-        method,
-        (
-          (value) => () =>
-            value
-        )(Promise.resolve()),
-      );
+      mock.method(lumine.shell, method, globalThis.mockResult.value(Promise.resolve()));
     const openWindowResult = Promise.resolve();
     mock.method(lumine.application, "openWindow", () => openWindowResult);
     const pack = await lumine.packages.activatePackage("ide");

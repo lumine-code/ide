@@ -71,19 +71,21 @@ describe("IDE completion documentation through autocomplete", () => {
     assert.equal(lumine.commands.canDispatch(editorElement, "autocomplete:activate"), true);
     lumine.commands.dispatch(editorElement, "autocomplete:activate");
     const list = manager.suggestionList;
-    const deadline = Date.now() + 4000;
-    while (Date.now() < deadline) {
-      const view = list.activeEditor === editor ? list.suggestionListElement : null;
-      if (view?.element.isConnected && view.descriptionContent.querySelector("pre .syntax--source"))
-        return view.descriptionContent;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    const listState =
-      list.activeEditor === editor
-        ? "open on the expected editor"
-        : "not open on the expected editor";
-    throw new Error(
-      `IDE completion documentation did not render for ${scope}; popup was ${listState}`,
+    return globalThis.conditionPromise(
+      () => {
+        const view = list.activeEditor === editor ? list.suggestionListElement : null;
+        if (
+          view?.element.isConnected &&
+          view.descriptionContent.querySelector("pre .syntax--source")
+        )
+          return view.descriptionContent;
+      },
+      () =>
+        "IDE completion documentation for " +
+        scope +
+        (list.activeEditor === editor ? " (popup open)" : " (popup inactive)"),
+      4000,
+      10,
     );
   }
 
@@ -204,20 +206,23 @@ describe("IDE completion documentation through autocomplete", () => {
     const list = autocompletePackage.mainModule.autocompleteManager.suggestionList;
     const view = list.suggestionListElement;
     const waitForSignature = async (signature) => {
-      const deadline = Date.now() + 4000;
-      while (Date.now() < deadline) {
-        const rendered = view.descriptionContent.querySelector("pre")?.textContent;
-        const embedded = view.descriptionContent
-          .querySelector("lumine-text-editor")
-          ?.getModel()
-          .getText();
-        if (rendered === signature || embedded === signature) {
-          for (let frame = 0; frame < 4; frame++) await new Promise(requestAnimationFrame);
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      throw new Error("Resolved global signature did not render");
+      await globalThis.conditionPromise(
+        () => {
+          const rendered = view.descriptionContent.querySelector("pre")?.textContent;
+          const embedded = view.descriptionContent
+            .querySelector("lumine-text-editor")
+            ?.getModel()
+            .getText();
+          return rendered === signature || embedded === signature;
+        },
+        "the resolved completion signature",
+        4000,
+        10,
+      );
+      await globalThis.waitForFrames(
+        () => view.ol.firstChild?.querySelector(".word")?.getBoundingClientRect().width > 0,
+        { description: "the first suggestion row to be laid out" },
+      );
     };
     const expectRows = () => {
       assert.deepEqual(
@@ -234,7 +239,7 @@ describe("IDE completion documentation through autocomplete", () => {
       const word = row.querySelector(".word").getBoundingClientRect();
       assert.ok(
         Math.abs(word.left - icon.right - parseFloat(getComputedStyle(iconCell).paddingRight)) <
-          0.5 * 10 ** -0,
+          0.5,
       );
     };
 

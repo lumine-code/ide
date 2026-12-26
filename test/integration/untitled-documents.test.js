@@ -11,14 +11,8 @@ const ReferencesProvider = require("../../lib/references-provider");
 const C = require("../../lib/converters");
 
 const FIXTURE = path.join(specDirectory, "fixtures", "fake-server.js");
-const until = async (condition) => {
-  const deadline = Date.now() + 10000;
-  while (Date.now() < deadline) {
-    if (await condition()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error("Timed out waiting for an untitled document session");
-};
+const until = (condition) =>
+  globalThis.conditionPromise(condition, "an untitled document session", 10000, 25);
 
 describe("Unsaved language-server documents", () => {
   let manager, editor, tempDir;
@@ -100,8 +94,11 @@ describe("Unsaved language-server documents", () => {
     const uri = manager.uriForEditor(editor);
     const adapter = register();
     await manager.attachEditor(editor);
-    await until(async () => (await manager.activeSessionsForEditor(editor)).length === 1);
-    const session = manager.sessionsForEditor(editor)[0];
+    const session = await until(async () => {
+      const active = await manager.activeSessionsForEditor(editor);
+      if (active.length === 1) return active[0];
+    });
+    assert.equal(manager.sessionsForEditor(editor)[0], session);
     const received = () => session.request("test/getReceived");
     const didOpen = (await received()).filter(
       (message) => message.method === "textDocument/didOpen",
@@ -140,8 +137,11 @@ describe("Unsaved language-server documents", () => {
     const uri = manager.uriForEditor(editor);
     register();
     await manager.attachEditor(editor);
-    await until(async () => (await manager.activeSessionsForEditor(editor)).length === 1);
-    const session = manager.sessionsForEditor(editor)[0];
+    const session = await until(async () => {
+      const active = await manager.activeSessionsForEditor(editor);
+      if (active.length === 1) return active[0];
+    });
+    assert.equal(manager.sessionsForEditor(editor)[0], session);
     editor.destroy();
     assert.equal(manager.resolveUri(uri), null);
     assert.equal(session.documents.has(C.uriKey(uri)), false);

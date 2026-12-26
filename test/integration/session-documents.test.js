@@ -203,10 +203,7 @@ describe("session document ownership", () => {
     mock.method(editor, "whenGrammarSettled", async () => true);
     const fresh = { text: "fresh", isCurrent: () => true };
     session.adapter.getDocumentProjection = mock.fn(
-      (
-        (values) => () =>
-          values.shift()
-      )([previousProjection.promise, fresh]),
+      globalThis.mockResult.sequence([previousProjection.promise, fresh]),
     );
     const previous = documents.projectionForEdits(editor, uri).catch((error) => error);
     for (let index = 0; index < 10; index++) await Promise.resolve();
@@ -225,10 +222,7 @@ describe("session document ownership", () => {
     const previousProjection = deferred();
     mock.method(editor, "whenGrammarSettled", async () => true);
     session.adapter.getDocumentProjection = mock.fn(
-      (
-        (values) => () =>
-          values.shift()
-      )([
+      globalThis.mockResult.sequence([
         previousProjection.promise,
         {
           text: "fresh projection",

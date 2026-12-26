@@ -30,15 +30,10 @@ function sent(writer) {
 // Inbound messages are queued and drained over several turns, so waiting a
 // fixed number of them is a race. `flush` is only for asserting that something
 // did *not* happen.
-const flush = () => new Promise((resolve) => setTimeout(resolve, 25));
+const flush = () => globalThis.timeoutPromise(25);
 
-const waitUntil = async (condition, timeout = 5000) => {
-  const start = Date.now();
-  while (!condition()) {
-    if (Date.now() - start > timeout) throw new Error("Timed out waiting for condition");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-};
+const waitUntil = (condition) =>
+  globalThis.conditionPromise(condition, "the queued RPC messages", 5000, 5);
 
 describe("RpcConnection", () => {
   let reader, writer, connection, logged;

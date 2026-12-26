@@ -153,10 +153,7 @@ describe("adapter-owned documentation code blocks", () => {
       adapter,
       capabilityOptions: () => ({ resolveProvider: true }),
       request: mock.fn(
-        (
-          (value) => async () =>
-            value
-        )({
+        globalThis.mockResult.async({
           label: `item${index}`,
           documentation: { kind: "markdown", value: fence(`>>> print(${index + 10})`) },
         }),

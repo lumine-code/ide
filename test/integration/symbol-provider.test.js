@@ -307,10 +307,7 @@ describe("symbol services", () => {
     mock.method(
       manager,
       "activeSessionsForEditor",
-      (
-        (values) => () =>
-          values.shift()
-      )([Promise.resolve([session]), Promise.resolve([])]),
+      globalThis.mockResult.sequence([Promise.resolve([session]), Promise.resolve([])]),
     );
     assert.equal(await provider.canProvideDefinitions(editor), true);
     assert.equal(await provider.getDefinitions(editor), null);

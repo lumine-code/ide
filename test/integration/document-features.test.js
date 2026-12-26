@@ -40,12 +40,7 @@ const makeManager = (session) => ({
   activeSessionForFeature: mock.fn(async () => session),
   uriForEditor: () => "file:///C:/project/file.js",
   resolveUri: (uri) => (uri.startsWith("file:") ? { kind: "file", path: uri } : null),
-  showDocument: mock.fn(
-    (
-      (value) => async () =>
-        value
-    )({ success: true }),
-  ),
+  showDocument: mock.fn(globalThis.mockResult.async({ success: true })),
   applyWorkspaceEdit: mock.fn(async () => true),
   onDidChangeSession: () => ({ dispose() {} }),
   onDidChangeCapabilities: () => ({ dispose() {} }),

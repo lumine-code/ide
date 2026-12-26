@@ -142,8 +142,8 @@ describe("manual project diagnostics", () => {
     assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], findings);
   });
 
-  it("matches Windows path casing when the server spells a path differently", async () => {
-    if (process.platform !== "win32") return;
+  it("matches Windows path casing when the server spells a path differently", async (t) => {
+    if (process.platform !== "win32") return t.skip("Requires Windows");
     await publish();
     coordinator.setAllMessages([message(filePath.toUpperCase())]);
     assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], []);

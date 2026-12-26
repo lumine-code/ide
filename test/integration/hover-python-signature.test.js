@@ -47,8 +47,7 @@ describe("Python signatures in hover documentation", () => {
 )`;
     const item = await render(source);
     const signature = item.querySelector("pre");
-    assert.notEqual(signature, null);
-    if (!signature) return;
+    assert.ok(signature, "Expected a rendered code block");
     assert.equal(signature.textContent, source);
     assert.deepEqual(
       [...signature.querySelectorAll(".syntax--variable.syntax--parameter.syntax--function")].map(
@@ -74,8 +73,7 @@ describe("Python signatures in hover documentation", () => {
 )`;
     const item = await render(source, "py");
     const signature = item.querySelector("pre");
-    assert.notEqual(signature, null);
-    if (!signature) return;
+    assert.ok(signature, "Expected a rendered code block");
     assert.equal(signature.textContent, source);
     assert.deepEqual(
       [...signature.querySelectorAll(".syntax--variable.syntax--parameter.syntax--function")].map(
@@ -103,8 +101,7 @@ describe("Python signatures in hover documentation", () => {
 ) -> CacheInput`;
     const item = await render(source);
     const signature = item.querySelector("pre");
-    assert.notEqual(signature, null);
-    if (!signature) return;
+    assert.ok(signature, "Expected a rendered code block");
     assert.equal(signature.textContent, source);
     assert.equal(signature.querySelector(".syntax--storage.syntax--function").textContent, "def");
     assert.equal(
@@ -161,8 +158,7 @@ describe("Python signatures in hover documentation", () => {
     ...
 ) -> ((cls: Unknown) -> Unknown) | ((get: Unknown) -> ((cls: Unknown) -> Unknown)) | Unknown`;
     const signature = (await render(source)).querySelector("pre");
-    assert.notEqual(signature, null);
-    if (!signature) return;
+    assert.ok(signature, "Expected a rendered code block");
     assert.equal(signature.textContent, source);
     assert.equal(signature.querySelector(".syntax--storage.syntax--function").textContent, "def");
     assert.equal(
@@ -202,8 +198,7 @@ describe("Python signatures in hover documentation", () => {
     name: str = "(value: Broken) -> Fake"
 ) -> dict[str, (item: Entry) -> Output | None]`;
     const signature = (await render(source)).querySelector("pre");
-    assert.notEqual(signature, null);
-    if (!signature) return;
+    assert.ok(signature, "Expected a rendered code block");
     assert.equal(signature.textContent, source);
     assert.deepEqual(
       [...signature.querySelectorAll(".syntax--variable.syntax--parameter.syntax--function")].map(

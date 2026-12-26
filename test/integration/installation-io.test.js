@@ -419,8 +419,8 @@ describe("Installation I/O ownership", () => {
     assert.ok(error.message.length < 66000);
   });
 
-  it("preserves a semver range and a directory containing shell characters in Windows npm", async () => {
-    if (process.platform !== "win32") return;
+  it("preserves a semver range and a directory containing shell characters in Windows npm", async (t) => {
+    if (process.platform !== "win32") return t.skip("Requires Windows");
     const target = path.join(scratch, "npm tree & sources");
     const captured = path.join(target, "captured.txt");
     fs.mkdirSync(target);

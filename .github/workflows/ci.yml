@@ -53,9 +53,9 @@ jobs:
         run: npm run check:xz
       - name: Validate bounded installer downloads
         run: npm run check:fetch
-      - name: Validate scoped Node process arguments
+      - name: Check platform-dependent Node behavior
         if: runner.os != 'Linux'
-        run: npm run check:node-launch
+        run: node --test test/unit/node-launch.test.js test/unit/converters.test.js test/unit/notebook-sync.test.js
       - name: Audit package dependencies
         run: npm audit --audit-level=moderate
       - name: Check package contents

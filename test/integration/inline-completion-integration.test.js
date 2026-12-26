@@ -4,7 +4,6 @@ const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { setTimeout: sleep } = require("node:timers/promises");
 const { pathToFileURL } = require("node:url");
 const { waitWithSignal } = require("lumine");
 
@@ -23,15 +22,7 @@ const position = (character) => ({ line: 0, character });
 const range = { start: position(0), end: position(3) };
 const inlineItem = { insertText: "helloInline()", range };
 
-async function waitFor(read, label) {
-  const deadline = Date.now() + 4000;
-  while (Date.now() < deadline) {
-    const value = await read();
-    if (value) return value;
-    await sleep(10);
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
+const waitFor = (read, label) => globalThis.conditionPromise(read, label, 4000, 10);
 
 describe("LSP inline completion through the editor", () => {
   let root, file, editor, element, service, registration, autocomplete;

@@ -19,15 +19,8 @@ const diagnostic = (code) => ({
 });
 const full = (resultId, items) => ({ kind: "full", resultId, items });
 const unchanged = (resultId) => ({ kind: "unchanged", resultId });
-const until = async (check) => {
-  const deadline = Date.now() + 8000;
-  while (Date.now() < deadline) {
-    const value = await check();
-    if (value) return value;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error("Diagnostic test condition timed out");
-};
+const until = (check) =>
+  globalThis.conditionPromise(check, "the diagnostic providers to settle", 8000, 20);
 
 describe("independent diagnostic providers", () => {
   let manager, session, directory, editor, uri, published, edge, requestId;

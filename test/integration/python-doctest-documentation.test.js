@@ -44,8 +44,7 @@ describe("Python doctest documentation blocks", () => {
 5 m`;
     const build = mock.method(lumine.workspace, "buildTextEditor");
     const pre = await render(source);
-    assert.notEqual(pre, null);
-    if (!pre) return;
+    assert.ok(pre, "Expected a rendered code block");
     assert.equal(pre.textContent, source);
     assert.equal(pre.querySelector(".syntax--keyword.syntax--import").textContent, "from");
     assert.equal(pre.querySelector(".syntax--comment").textContent, "# direct unit usage");
@@ -68,8 +67,7 @@ describe("Python doctest documentation blocks", () => {
 >>> print("<tag>")
 <tag>`;
     const pre = await render(source);
-    assert.notEqual(pre, null);
-    if (!pre) return;
+    assert.ok(pre, "Expected a rendered code block");
     assert.equal(pre.textContent, source);
     assert.equal(pre.querySelector(".syntax--storage.syntax--function").textContent, "def");
     assert.equal(pre.querySelector(".syntax--variable.syntax--parameter").textContent, "α");
@@ -89,8 +87,7 @@ def fake(value):
 >>> print(2)
 2`;
     const pre = await render(source);
-    assert.notEqual(pre, null);
-    if (!pre) return;
+    assert.ok(pre, "Expected a rendered code block");
     assert.equal(pre.textContent, source);
     assert.equal(pre.querySelectorAll(".syntax--punctuation.syntax--prompt").length, 2);
     assert.equal(pre.querySelector(".syntax--entity.syntax--function"), null);
@@ -101,8 +98,7 @@ def fake(value):
   it("preserves leading indentation, CRLF and astral identifiers", async () => {
     const source = "  >>> 𝛼 = 2\r\n  >>> print(𝛼)\r\n  2";
     const pre = await render(source);
-    assert.notEqual(pre, null);
-    if (!pre) return;
+    assert.ok(pre, "Expected a rendered code block");
     assert.equal(pre.textContent, source);
     assert.equal(pre.querySelector(".syntax--constant.syntax--numeric").textContent, "2");
     assert.equal(pre.querySelector(".syntax--support.syntax--builtin").textContent, "print");

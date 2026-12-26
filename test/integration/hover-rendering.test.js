@@ -51,15 +51,16 @@ describe("IDE context-help rendering through the tooltip", () => {
       return view.element;
     }
     lumine.commands.dispatch(editor.getElement(), "hover:toggle");
-    const deadline = Date.now() + 3000;
-    while (Date.now() < deadline) {
-      const overlay = editor
-        .getOverlayDecorations()
-        .find((decoration) => decoration.getProperties().class === "hover-overlay");
-      if (overlay) return overlay.getProperties().item;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    throw new Error("IDE hover did not render");
+    return globalThis.conditionPromise(
+      () =>
+        editor
+          .getOverlayDecorations()
+          .find((decoration) => decoration.getProperties().class === "hover-overlay")
+          ?.getProperties().item,
+      "the IDE hover overlay",
+      3000,
+      10,
+    );
   }
 
   it("uses TypeScript scopes for a TypeScript signature returned about JavaScript", async () => {
@@ -67,8 +68,7 @@ describe("IDE context-help rendering through the tooltip", () => {
       "(method) Array<string>.filter(predicate: (value: string) => unknown, thisArg?: any): string[] (+1 overload)";
     const item = await show("typescript", source);
     const pre = item.querySelector("pre");
-    assert.notEqual(pre, null);
-    if (!pre) return;
+    assert.ok(pre, "Expected a rendered code block");
     assert.equal(pre.textContent, source);
     assert.notEqual(pre.querySelector(".syntax--source.syntax--ts"), null);
     assert.equal(pre.querySelector(".syntax--variable.syntax--parameter").textContent, "predicate");
@@ -80,8 +80,7 @@ describe("IDE context-help rendering through the tooltip", () => {
     const source = "(method) Array<string>.filter(predicate: (value: string) => unknown): string[]";
     const item = await show("typescript", source, { panel: true });
     const pre = item.querySelector("pre");
-    assert.notEqual(pre, null);
-    if (!pre) return;
+    assert.ok(pre, "Expected a rendered code block");
     assert.equal(pre.textContent, source);
     assert.equal(pre.querySelector(".syntax--attribute-name.syntax--method").textContent, "filter");
     assert.equal(pre.querySelector(".syntax--variable.syntax--parameter").textContent, "predicate");
@@ -98,8 +97,7 @@ describe("IDE context-help rendering through the tooltip", () => {
     const source = "(method) def _cache_input(value: IntArray | None) -> CacheInput";
     const item = await show("python", source);
     const pre = item.querySelector("pre");
-    assert.notEqual(pre, null);
-    if (!pre) return;
+    assert.ok(pre, "Expected a rendered code block");
     assert.equal(pre.textContent, source);
     assert.equal(pre.querySelector(".syntax--storage.syntax--function").textContent, "def");
     assert.equal(pre.querySelector(".syntax--entity.syntax--function").textContent, "_cache_input");
@@ -116,8 +114,7 @@ describe("IDE context-help rendering through the tooltip", () => {
 8`;
     const item = await show("pycon", source);
     const pre = item.querySelector("pre");
-    assert.notEqual(pre, null);
-    if (!pre) return;
+    assert.ok(pre, "Expected a rendered code block");
     assert.equal(pre.textContent, source);
     assert.notEqual(pre.querySelector(".syntax--source.syntax--python"), null);
     assert.equal(pre.querySelector(".syntax--storage.syntax--function").textContent, "def");
@@ -142,8 +139,7 @@ describe("IDE context-help rendering through the tooltip", () => {
     const source = "this: { initialize(): void; activate(): void; }";
     const item = await show("typescript", source);
     const pre = item.querySelector("pre");
-    assert.notEqual(pre, null);
-    if (!pre) return;
+    assert.ok(pre, "Expected a rendered code block");
     assert.equal(pre.textContent, source);
     assert.deepEqual(
       [...pre.querySelectorAll(".syntax--attribute-name.syntax--method")].map(

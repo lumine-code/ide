@@ -40,8 +40,7 @@ describe("TypeScript display signatures in IDE hover", () => {
       language: "typescript",
       scopeName: "source.ts",
     });
-    assert.notEqual(pre, null);
-    if (!pre) return;
+    assert.ok(pre, "Expected a rendered code block");
     assert.equal(pre.textContent, source);
     assert.notEqual(pre.querySelector(".syntax--source.syntax--ts"), null);
     assert.equal(pre.querySelector(".syntax--attribute-name.syntax--method").textContent, "filter");
@@ -63,8 +62,7 @@ describe("TypeScript display signatures in IDE hover", () => {
     const text =
       "(method) Box<(x: ns.Item) => ns.Result>.map<U extends { value: string }>(value: U): Promise<U> (+2 overloads)";
     const pre = await render(text);
-    assert.notEqual(pre, null);
-    if (!pre) return;
+    assert.ok(pre, "Expected a rendered code block");
     assert.equal(pre.textContent, text);
     assert.equal(pre.querySelector(".syntax--attribute-name.syntax--method").textContent, "map");
     assert.equal(pre.querySelector(".syntax--type.syntax--builtin").textContent, "Promise");
@@ -81,8 +79,7 @@ describe("TypeScript display signatures in IDE hover", () => {
     createModel(): any;
 }`;
     const pre = await render(text);
-    assert.notEqual(pre, null);
-    if (!pre) return;
+    assert.ok(pre, "Expected a rendered code block");
     assert.equal(pre.textContent, text);
     assert.deepEqual(
       [...pre.querySelectorAll(".syntax--attribute-name.syntax--method")].map(

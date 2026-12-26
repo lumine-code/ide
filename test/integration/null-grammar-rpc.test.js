@@ -63,10 +63,10 @@ describe("semantic RPC targets without a grammar", () => {
   it("retires a target invocation during preparation even when the same grammar returns", async () => {
     let finishPrevious;
     session.adapter.prepareRequest = mock.fn(
-      (
-        (values) => () =>
-          values.shift()
-      )([new Promise((resolve) => (finishPrevious = resolve)), undefined]),
+      globalThis.mockResult.sequence([
+        new Promise((resolve) => (finishPrevious = resolve)),
+        undefined,
+      ]),
     );
     let previousSettled = false;
     const previous = session.request("textDocument/documentSymbol", params()).then(
@@ -97,10 +97,7 @@ describe("semantic RPC targets without a grammar", () => {
     const convert = mock.fn((result) => result);
     session.adapter.prepareRequest = () => ({ mapResult: convert });
     session.requestWithProgress.mock.mockImplementation(
-      (
-        (values) => () =>
-          values.shift()
-      )([
+      globalThis.mockResult.sequence([
         new Promise((resolve) => (finishPrevious = resolve)),
         Promise.resolve({ value: "fresh" }),
       ]),

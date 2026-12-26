@@ -4,6 +4,7 @@ const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const path = require("path");
 const { Emitter } = require("lumine");
 const CompletionProvider = require("../../lib/completion-provider");
+const useClock = require("../../spec/helpers/use-clock");
 
 const filePath = path.join(specDirectory, "example.ts");
 
@@ -59,11 +60,6 @@ const itemWithEdit = (label, endColumn) => ({
 
 describe("CompletionProvider request ownership", () => {
   let provider, emitter;
-  const deferred = () => {
-    let resolve;
-    const promise = new Promise((done) => (resolve = done));
-    return { promise, resolve };
-  };
   const requestFor = (editor, column = 2) => ({
     editor,
     bufferPosition: { row: 0, column },
@@ -76,8 +72,8 @@ describe("CompletionProvider request ownership", () => {
   });
 
   it("owns the lookup before waiting for server startup", async () => {
-    const older = deferred(),
-      newer = deferred();
+    const older = Promise.withResolvers(),
+      newer = Promise.withResolvers();
     const session = sessionWith(() => ({ items: [{ label: "console" }] }));
     const manager = managerWith(session);
     let invocation = 0;
@@ -123,7 +119,7 @@ describe("CompletionProvider request ownership", () => {
   }
 
   it("copies the invocation point and tolerates an omitted prefix", async () => {
-    const startup = deferred();
+    const startup = Promise.withResolvers();
     const session = sessionWith(() => ({ items: [{ label: "console" }] }));
     const manager = managerWith(session);
     manager.activeSessionsForEditor = () => startup.promise;
@@ -138,8 +134,8 @@ describe("CompletionProvider request ownership", () => {
   });
 
   it("publishes the ready server while another is starting and aborts on popup dismissal", async () => {
-    const startup = deferred(),
-      published = deferred();
+    const startup = Promise.withResolvers(),
+      published = Promise.withResolvers();
     const session = sessionWith(() => [{ label: "console" }]);
     const slow = sessionWith(() => [{ label: "const" }]);
     const manager = managerWith(session, slow);
@@ -198,8 +194,8 @@ describe("CompletionProvider request ownership", () => {
 
   it("abandons edited source even when the server ignores cancellation", async () => {
     emitter = new Emitter();
-    const started = deferred(),
-      reply = deferred();
+    const started = Promise.withResolvers(),
+      reply = Promise.withResolvers();
     const session = sessionWith((_method, _params, { signal }) => {
       started.resolve(signal);
       return reply.promise;
@@ -218,7 +214,7 @@ describe("CompletionProvider request ownership", () => {
 
   it("cancels an outstanding lookup only once across edits and replacement", async () => {
     emitter = new Emitter();
-    const startup = deferred();
+    const startup = Promise.withResolvers();
     const session = sessionWith(() => ({ items: [{ label: "console" }] }));
     const manager = managerWith(session);
     manager.activeSessionsForEditor = () => startup.promise;
@@ -237,9 +233,11 @@ describe("CompletionProvider request ownership", () => {
     assert.equal(session.requests.length, 1);
   });
 
-  it("sends the latest automatic lookup after a bounded slot, not after a typing pause", async () => {
-    const started = deferred(),
-      reply = deferred();
+  it("sends the latest automatic lookup at the end of the current throttle interval", async (t) => {
+    using clock = useClock(t);
+    t.mock.method(performance, "now", () => Date.now());
+    const started = Promise.withResolvers(),
+      reply = Promise.withResolvers();
     const session = sessionWith((_method, _params, { signal }) => {
       started.resolve(signal);
       return reply.promise;
@@ -253,9 +251,15 @@ describe("CompletionProvider request ownership", () => {
     await Promise.resolve();
     await Promise.resolve();
     assert.equal(session.requests.length, 1);
+    clock.tick(25);
     const third = provider.getSuggestions({ ...request, bufferPosition: { row: 0, column: 4 } });
     assert.deepEqual(await second, []);
-    await new Promise((resolve) => setTimeout(resolve, 70));
+    await globalThis.flushMicrotasks();
+    clock.tick(24);
+    await globalThis.flushMicrotasks();
+    assert.equal(session.requests.length, 1);
+    clock.tick(1);
+    await globalThis.flushMicrotasks();
     assert.deepEqual(
       session.requests.map(({ params }) => params.position.character),
       [2, 4],
@@ -288,7 +292,7 @@ describe("CompletionProvider request ownership", () => {
   });
 
   it("cancels startup and releases a cached editor when disposed", async () => {
-    const startup = deferred();
+    const startup = Promise.withResolvers();
     const session = sessionWith(() => ({ items: [{ label: "console" }] }));
     const manager = managerWith(session);
     provider = new CompletionProvider(manager);
@@ -309,7 +313,7 @@ describe("CompletionProvider request ownership", () => {
   });
 
   it("rejects a superseded resolve reply even when the server ignores its signal", async () => {
-    const replies = [deferred(), deferred()];
+    const replies = [Promise.withResolvers(), Promise.withResolvers()];
     let next = 0;
     const session = sessionWith(
       (method) =>
@@ -768,16 +772,24 @@ describe("CompletionProvider resolve and commands", () => {
   });
 
   it("cancels a resolve that the next selection supersedes", async () => {
+    const details = Promise.withResolvers();
+    const signals = [];
     const { session, provider } = resolvingProvider(async (method, _params, options) => {
       if (method !== "completionItem/resolve") return { items: [{ label: "console" }] };
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      if (options?.signal?.aborted) throw new Error("cancelled");
+      signals.push(options.signal);
+      await details.promise;
+      if (options.signal.aborted) throw new Error("cancelled");
       return { label: "console", documentation: "docs" };
     });
     const first = await selectFirst(provider, session);
 
     const stale = provider.getSuggestionDetailsOnSelect(first);
     const fresh = provider.getSuggestionDetailsOnSelect({ ...first });
+    details.resolve();
+    assert.deepEqual(
+      signals.map((signal) => signal.aborted),
+      [true, false],
+    );
     // The superseded request resolves to the item it was given, unchanged.
     assert.equal((await stale).description, undefined);
     assert.equal((await fresh).description, "docs");
@@ -810,11 +822,13 @@ describe("CompletionProvider resolve and commands", () => {
     const suggestion = await selectFirst(provider, session);
 
     provider.onDidInsertSuggestion({ editor: stubEditor("con"), suggestion });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const warning = lumine.notifications
-      .getNotifications()
-      .find((n) => n.getMessage() === "Language server command failed");
-    assert.notEqual(warning, undefined);
+    const warning = await globalThis.conditionPromise(
+      () =>
+        lumine.notifications
+          .getNotifications()
+          .find((n) => n.getMessage() === "Language server command failed"),
+      "a failed completion command warning",
+    );
     assert.equal(warning.getDetail(), "Command: server.doThing\n\nno such command");
   });
 });
@@ -1025,13 +1039,8 @@ describe("CompletionProvider caching", () => {
   });
 
   it("does not cache the empty result of a superseded request", async () => {
-    let release, markStarted;
-    const started = new Promise((resolve) => {
-      markStarted = resolve;
-    });
-    const gate = new Promise((resolve) => {
-      release = resolve;
-    });
+    const { promise: started, resolve: markStarted } = Promise.withResolvers();
+    const { promise: gate, resolve: release } = Promise.withResolvers();
     const session = sessionWith(async (_method, _params, options) => {
       // The first request hangs until the second one has aborted it.
       if (session.requests.length === 1) {

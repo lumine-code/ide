@@ -39,9 +39,19 @@ describe("ide converters", () => {
       // matches a server's spelling on one platform and not the other — which
       // is exactly what the first version of this did.
       assert.equal(C.uriKey("file:///c:/x.py"), C.uriKey("file:///C:/x.py"));
-      // A path that merely starts with a letter is not a drive.
-      assert.equal(C.uriKey("file:///home/user/x.py"), C.uriKey("file:///home/user/x.py"));
+    });
+    it("keeps paths with no drive intact, including a one-letter directory", () => {
+      for (const uri of ["file:///home/user/x.py", "file:///c/data/x.py", "file:///home/%78.py"]) {
+        // Windows cannot decode a drive-less file URI, so its original spelling is the key.
+        const expected =
+          process.platform === "win32" ? uri : decodeURIComponent(uri.slice("file://".length));
+        assert.equal(C.uriKey(uri), expected);
+      }
       assert.notEqual(C.uriKey("file:///c/data/x.py"), C.uriKey("file:///C/data/x.py"));
+    });
+    it("keeps malformed escapes as distinct keys without discarding the diagnostic batch", () => {
+      for (const uri of ["file:///C:/project/%ZZ.py", "file:///C:/project/broken%.py"])
+        assert.equal(C.uriKey(uri), uri);
     });
     it("keeps a non-file URI as it is, and never returns undefined", () => {
       assert.equal(C.uriKey("untitled:Untitled-1"), "untitled:Untitled-1");

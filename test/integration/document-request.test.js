@@ -164,10 +164,10 @@ describe("synchronized document requests", () => {
     const grammar = editor.getGrammar();
     let finishStartup;
     manager.activeSessionsForEditor.mock.mockImplementation(
-      (
-        (values) => () =>
-          values.shift()
-      )([new Promise((resolve) => (finishStartup = resolve)), Promise.resolve([session])]),
+      globalThis.mockResult.sequence([
+        new Promise((resolve) => (finishStartup = resolve)),
+        Promise.resolve([session]),
+      ]),
     );
     const previous = request().then(
       (response) => ({ response }),
@@ -210,10 +210,10 @@ describe("synchronized document requests", () => {
     const grammar = editor.getGrammar();
     let finishPrevious;
     session.request.mock.mockImplementation(
-      (
-        (values) => () =>
-          values.shift()
-      )([new Promise((resolve) => (finishPrevious = resolve)), Promise.resolve({ text: "fresh" })]),
+      globalThis.mockResult.sequence([
+        new Promise((resolve) => (finishPrevious = resolve)),
+        Promise.resolve({ text: "fresh" }),
+      ]),
     );
     const previous = request().catch((error) => error);
     for (let index = 0; index < 20; index++) await Promise.resolve();

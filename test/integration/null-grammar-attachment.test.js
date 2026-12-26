@@ -69,10 +69,7 @@ describe("language server attachment across None", () => {
   it("does not stop a resumed session when its old projection is cancelled", async () => {
     let finishPrevious;
     adapter.getDocumentProjection = mock.fn(
-      (
-        (values) => () =>
-          values.shift()
-      )([
+      globalThis.mockResult.sequence([
         new Promise((resolve) => (finishPrevious = resolve)),
         {
           text: "fresh",

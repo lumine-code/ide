@@ -7,145 +7,13 @@ const path = require("path");
 const LanguageServerManager = require("../../lib/language-server-manager");
 const NotebookDocuments = require("../../lib/notebook-documents");
 const ServerSession = require("../../lib/server-session");
-const {
-  notebookSyncMatches,
-  selectorLanguages,
-  diffCellOrder,
-} = require("../../lib/notebook-documents");
+const { RUFF_SYNC, BASEDPYRIGHT_SYNC } = require("../../spec/helpers/notebook-selectors");
 const C = require("../../lib/converters");
 
 const FIXTURE = path.join(specDirectory, "fixtures", "fake-server.js");
 
-const until = async (condition, timeout = 5000) => {
-  const start = Date.now();
-  while (Date.now() - start < timeout) {
-    if (await condition()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error("Timed out waiting for condition");
-};
-
-// The two selector shapes verified against real servers.
-const RUFF_SYNC = { notebookSelector: [{ cells: [{ language: "python" }] }], save: false };
-const BASEDPYRIGHT_SYNC = {
-  notebookSelector: [
-    {
-      notebook: { scheme: "file", notebookType: "jupyter-notebook" },
-      cells: [{ language: "python" }],
-    },
-  ],
-  save: true,
-};
-
-describe("notebook sync selectors", () => {
-  const jupyterPython = {
-    notebookType: "jupyter-notebook",
-    cellLanguageIds: ["python"],
-  };
-  it("matches the cells-only shape ruff advertises", () => {
-    assert.equal(notebookSyncMatches(RUFF_SYNC, jupyterPython), true);
-    assert.equal(
-      notebookSyncMatches(RUFF_SYNC, { ...jupyterPython, cellLanguageIds: ["r"] }),
-      false,
-    );
-  });
-  it("matches the notebook-plus-cells shape basedpyright advertises", () => {
-    assert.equal(notebookSyncMatches(BASEDPYRIGHT_SYNC, jupyterPython), true);
-    assert.equal(
-      notebookSyncMatches(BASEDPYRIGHT_SYNC, {
-        ...jupyterPython,
-        notebookType: "other-notebook",
-      }),
-      false,
-    );
-  });
-  it("declines a server that advertises no notebook sync at all", () => {
-    assert.equal(notebookSyncMatches(undefined, jupyterPython), false);
-    assert.equal(notebookSyncMatches({}, jupyterPython), false);
-  });
-  it("honors notebook globs and wildcard filters", () => {
-    const wildcard = {
-      notebookSelector: [
-        {
-          notebook: { notebookType: "*", scheme: "*", pattern: "**/books/**" },
-          cells: [{ language: "*" }],
-        },
-      ],
-    };
-    assert.equal(
-      notebookSyncMatches(wildcard, {
-        ...jupyterPython,
-        filePath: path.join("C:", "work", "books", "one.ipynb"),
-      }),
-      true,
-    );
-    assert.equal(
-      notebookSyncMatches(wildcard, {
-        ...jupyterPython,
-        filePath: path.join("C:", "work", "notes", "one.ipynb"),
-      }),
-      false,
-    );
-  });
-  it("matches parentheses literally in notebook paths supplied to server filters", () => {
-    const options = {
-      notebookSelector: [{ notebook: { pattern: "**/(books)/*.ipynb" } }],
-    };
-    assert.equal(
-      notebookSyncMatches(options, { ...jupyterPython, filePath: "work/(books)/one.ipynb" }),
-      true,
-    );
-    assert.equal(
-      notebookSyncMatches(options, { ...jupyterPython, filePath: "work/books/one.ipynb" }),
-      false,
-    );
-  });
-  it("unites cell languages only across selectors matching this notebook", () => {
-    const options = {
-      notebookSelector: [
-        { notebook: "jupyter-notebook", cells: [{ language: "python" }] },
-        { notebook: "jupyter-notebook", cells: [{ language: "javascript" }] },
-        { notebook: "quarto", cells: [{ language: "r" }] },
-      ],
-    };
-    const context = {
-      notebookType: "jupyter-notebook",
-      filePath: path.join("C:", "work", "one.ipynb"),
-      cellLanguageIds: ["javascript"],
-    };
-    assert.equal(notebookSyncMatches(options, context), true);
-    assert.deepEqual([...selectorLanguages(options, context)], ["python", "javascript"]);
-    assert.equal(notebookSyncMatches(options, { ...context, cellLanguageIds: ["r"] }), false);
-  });
-});
-
-describe("diffCellOrder", () => {
-  it("reports no change for identical orders", () => {
-    const diff = diffCellOrder(["a", "b"], ["a", "b"]);
-    assert.equal(diff.changed, false);
-    assert.deepEqual(diff.added, []);
-    assert.deepEqual(diff.removed, []);
-  });
-  it("expresses an append as a tail splice", () => {
-    const diff = diffCellOrder(["a"], ["a", "b"]);
-    assert.deepEqual(diff.splice, { start: 1, deleteCount: 0, ids: ["b"] });
-    assert.deepEqual(diff.added, ["b"]);
-  });
-  it("expresses a removal as a deleting splice", () => {
-    const diff = diffCellOrder(["a", "b", "c"], ["a", "c"]);
-    assert.deepEqual(diff.splice, { start: 1, deleteCount: 1, ids: [] });
-    assert.deepEqual(diff.removed, ["b"]);
-  });
-  it("expresses a reorder without opening or closing anything", () => {
-    const diff = diffCellOrder(["a", "b", "c"], ["c", "a", "b"]);
-    assert.deepEqual(diff.added, []);
-    assert.deepEqual(diff.removed, []);
-    assert.equal(diff.changed, true);
-    assert.equal(diff.splice.start, 0);
-    assert.equal(diff.splice.deleteCount, 3);
-    assert.deepEqual(diff.splice.ids, ["c", "a", "b"]);
-  });
-});
+const until = (condition) =>
+  globalThis.conditionPromise(condition, "notebook synchronization", 5000, 25);
 
 describe("NotebookDocuments against a fake server", () => {
   let manager, notebooks, tempDir, editors, notebookPath;
@@ -182,7 +50,7 @@ describe("NotebookDocuments against a fake server", () => {
   const ofMethod = async (method) =>
     (await received()).filter((message) => message.method === method);
 
-  beforeEach(async () => {
+  beforeEach(async (t) => {
     const languageText = await lumine.packages.activatePackage("language-text");
     await languageText.resourceLoadPromise;
 
@@ -191,6 +59,9 @@ describe("NotebookDocuments against a fake server", () => {
     manager.setNotebookDocuments(notebooks);
     editors = [];
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "ide-nb-"));
+    t.after(() =>
+      fs.promises.rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
+    );
     notebookPath = path.join(tempDir, "nb.ipynb");
   });
 
@@ -1396,7 +1267,7 @@ describe("NotebookDocuments against a fake server", () => {
     a.getBuffer().append("x = 1\n");
     await until(async () => (await ofMethod("notebookDocument/didChange")).length > 0);
     // Past the pull debounce: the change synced, and no pull followed it.
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await globalThis.timeoutPromise(400);
     assert.deepEqual(await ofMethod("textDocument/diagnostic"), []);
   });
 

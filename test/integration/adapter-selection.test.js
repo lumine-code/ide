@@ -43,12 +43,7 @@ describe("exclusive adapter controller lifecycle", () => {
     exclusiveGroup: "engine",
     selectionPriority: priority,
     ...(selector ? { documentSelector: [{ scheme: "file", pattern: selector }] } : {}),
-    resolveServer: mock.fn(
-      (
-        (value) => async () =>
-          value
-      )({ command: id }),
-    ),
+    resolveServer: mock.fn(globalThis.mockResult.async({ command: id })),
   });
   beforeEach(() => {
     const Manager = require("../../lib/language-server-manager");
