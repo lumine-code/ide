@@ -280,6 +280,54 @@ describe("manual project diagnostics", () => {
     assert.deepEqual(coordinator.getMessages(), findings);
   });
 
+  it("coalesces notebook edits without reading sources from unrelated notebooks", async () => {
+    const records = ["one", "two", "three"].map((name) => ({
+      filePath: path.resolve("scan-project", name + ".ipynb"),
+      cells: [{ id: "code", kind: "code", text: "original" }],
+      cellSource: mock.fn((cell) => cell.text),
+    }));
+    manager.notebookDocuments = { records: new Set(records) };
+    const [first, second, unrelated] = records;
+    const remaining = [message(unrelated.filePath, 1), message(filePath)];
+    coordinator.setAllMessages([
+      message(first.filePath, 1),
+      remaining[0],
+      message(second.filePath, 1),
+      remaining[1],
+    ]);
+    unrelated.cellSource.mock.resetCalls();
+    delegate.setAllMessages.mock.resetCalls();
+    first.cells[0].text = "edited";
+    emitter.emit("notebook", { record: first });
+    emitter.emit("notebook", { record: second });
+    // The source can change between the event and the deferred publication.
+    second.cells[0].text = "changed";
+    await Promise.resolve();
+    assert.equal(unrelated.cellSource.mock.callCount(), 0);
+    assert.equal(delegate.setAllMessages.mock.callCount(), 1);
+    assert.deepEqual(delegate.setAllMessages.mock.calls[0].arguments[0], remaining);
+  });
+
+  for (const order of ["before", "after"]) {
+    it(`rechecks the full scan when a feature change arrives ${order} a notebook event`, async () => {
+      const first = notebook([{ id: "a", kind: "code", text: "one" }]);
+      const second = {
+        filePath: path.resolve("scan-project", "other.ipynb"),
+        cells: [{ id: "b", kind: "code", text: "two" }],
+      };
+      manager.notebookDocuments.records.add(second);
+      const retained = message(first.filePath, 1);
+      coordinator.setAllMessages([retained, message(second.filePath, 1)]);
+      const refresh = () => emitter.emit("features", { adapter: session.adapter });
+      if (order === "before") refresh();
+      emitter.emit("notebook", { record: first });
+      if (order === "after") refresh();
+      second.cells[0].text = "edited";
+      await Promise.resolve();
+      assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], [retained]);
+    });
+  }
+
   it("tracks immutable giant cell sources without legacy strings or JSON signatures", () => {
     let source = TextBuffer.createTextSnapshot("x".repeat(65536));
     for (let i = 0; i < 14; i++) source = source.replace(source.length, source.length, source);
@@ -413,8 +461,9 @@ describe("manual project diagnostics", () => {
     coordinator.setAllMessages(findings);
     assert.equal(coordinator.notebookRecords.has(record), true);
     manager.notebookDocuments.records.clear();
-    assert.deepEqual(coordinator.getMessages(), findings);
+    emitter.emit("notebook", { record: { filePath: path.resolve("new.ipynb") } });
     assert.equal(coordinator.notebookRecords.size, 0);
+    assert.deepEqual(coordinator.getMessages(), findings);
   });
 
   it("leaves the caller's delegate alive and cancels queued refreshes on disposal", async () => {
