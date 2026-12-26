@@ -3,10 +3,6 @@ const { describe, mock, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-const flush = async () => {
-  for (let tick = 0; tick < 100; tick++) await Promise.resolve();
-};
-
 describe("session controller physical process ownership", () => {
   let manager, Session, adapter, editors;
   const root = path.resolve("session-controller-project");
@@ -24,6 +20,12 @@ describe("session controller physical process ownership", () => {
     if (session.process) session.process.exitCode = 0;
     manager.didExitProcess(session);
   };
+
+  const waitingForExit = (session) =>
+    globalThis.conditionPromise(
+      () => manager.sessionExitWaiters.has(session),
+      "the replacement to wait for process exit",
+    );
 
   beforeEach(() => {
     const Manager = require("../../lib/language-server-manager");
@@ -55,13 +57,13 @@ describe("session controller physical process ownership", () => {
   });
 
   it("waits for an obsolete starting replacement's physical exit after cleanup fails", async () => {
+    const starting = Promise.withResolvers();
     const initializing = Promise.withResolvers();
     const stopping = Promise.withResolvers();
-    let obsolete;
     const start = mock.method(Session.prototype, "start", function () {
       childStarted(this);
       if (start.mock.callCount() === 1) {
-        obsolete = this;
+        starting.resolve(this);
         return initializing.promise;
       }
       this.setState("running");
@@ -72,7 +74,7 @@ describe("session controller physical process ownership", () => {
 
     const restarting = manager.restart(original);
     restarting.catch(() => {});
-    await flush();
+    const obsolete = await starting.promise;
     assert.equal(start.mock.callCount(), 2);
     obsolete.stop = mock.fn(() => {
       obsolete.setState("stopped");
@@ -80,10 +82,9 @@ describe("session controller physical process ownership", () => {
     });
     const superseding = manager.restartAdapter(adapter);
     superseding.catch(() => {});
-    await flush();
     assert.notEqual(obsolete.stop.mock.callCount(), 0);
     stopping.reject(new Error("obsolete child survived cleanup"));
-    await flush();
+    await waitingForExit(obsolete);
 
     assert.equal(adapter.resolveServer.mock.callCount(), 2);
     assert.equal(start.mock.callCount(), 2);
@@ -117,13 +118,14 @@ describe("session controller physical process ownership", () => {
       }
       this.setState("running");
     });
+    const cleanup = mock.method(manager, "stopSession");
     await manager.attachAdapter(adapter, editor);
-    await flush();
+    await cleanup.mock.calls.at(-1).result;
     assert.notEqual(failed.stop.mock.callCount(), 0);
 
     const attaching = manager.ensureSession(adapter, root, { editor });
     attaching.catch(() => {});
-    await flush();
+    await waitingForExit(failed);
     assert.equal(adapter.resolveServer.mock.callCount(), 1);
     assert.equal(start.mock.callCount(), 1);
     assert.equal(manager.ownedSessions.has(failed), true);
@@ -158,7 +160,7 @@ describe("session controller physical process ownership", () => {
     await assert.rejects(manager.restart(session), { message: /child survived cleanup/ });
 
     const attaching = manager.ensureSession(adapter, root);
-    await flush();
+    await waitingForExit(session);
     assert.equal(start.mock.callCount(), 1);
     manager.killAllSessions();
 
@@ -182,10 +184,14 @@ describe("session controller physical process ownership", () => {
     const original = await manager.ensureSession(adapter, root);
     await original.ready;
     const controller = manager.controllerForSession(original);
-    adapter.resolveServer.mock.mockImplementation(() => resolving.promise);
+    const entered = Promise.withResolvers();
+    adapter.resolveServer.mock.mockImplementation(() => {
+      entered.resolve();
+      return resolving.promise;
+    });
 
     const restarting = manager.restart(original);
-    await flush();
+    await entered.promise;
     original.setState("failed", new Error("old generation crashed"));
     // Failure reports may still reference a child after its restart began.
     controller.lastFailedSession = original;
@@ -196,7 +202,6 @@ describe("session controller physical process ownership", () => {
     assert.equal(original.failureCount, 0);
     resolving.resolve({ command: "replacement-server" });
     const replacement = await restarting;
-    await flush();
     assert.equal(controller.lastFailedSession, null);
 
     // Late automatic requests from the old source cannot replace this child.
@@ -209,9 +214,10 @@ describe("session controller physical process ownership", () => {
     assert.notEqual(controller.retryTimer, null);
     assert.equal(replacement.failureCount, 1);
     clock.tick(1000);
-    await flush();
+    const retriedSession = await controller.restartPromise;
 
     const retried = manager.sessionForRoute(adapter, root);
+    assert.equal(retried, retriedSession);
     assert.notEqual(retried, replacement);
     assert.equal(retried.state, "running");
     assert.equal(start.mock.callCount(), 3);
@@ -289,7 +295,6 @@ describe("session controller physical process ownership", () => {
     });
 
     const session = await manager.ensureSession(adapter, root, { editor });
-    await flush();
 
     assert.equal(session, null);
     assert.equal(start.mock.callCount(), 0);

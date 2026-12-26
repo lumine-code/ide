@@ -1,34 +1,37 @@
 const useClock = require("../../spec/helpers/use-clock");
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
+const { setImmediate } = require("node:timers/promises");
 const path = require("path");
 const LanguageServerManager = require("../../lib/language-server-manager");
 const ServerSession = require("../../lib/server-session");
 const C = require("../../lib/converters");
 
-const flush = async () => {
-  for (let tick = 0; tick < 80; tick++) await Promise.resolve();
-};
-
 describe("project observation before language server scans", () => {
-  let manager, adapter, roots, directories, watches, start, restart, notify;
+  let manager, adapter, roots, directories, watches, start, restart, restarting, notify;
   const rootA = path.resolve("observation-project-a");
   const rootB = path.resolve("observation-project-b");
   const rootC = path.resolve("observation-project-c");
   const watch = (root) => {
     const pending = Promise.withResolvers();
+    pending.requested = Promise.withResolvers();
     pending.handle = { path: root };
     watches.set(root, pending);
     directories.set(root, { getPath: () => root });
     return pending;
   };
   const ready = (root) => watches.get(root).resolve(watches.get(root).handle);
+  const requested = (root) => watches.get(root).requested.promise;
   const begin = () => manager.ensureSession(adapter, rootA);
-  const afterGrace = async (clock, starting) => {
-    await flush();
+  const expectRecovery = async (session) => {
+    await restarting.promise;
+    await restart.mock.calls[0].result;
+    assert.deepEqual(globalThis.callArgs(restart), [[session]]);
+  };
+  const afterGrace = async (clock) => {
+    const starting = begin();
+    await requested(rootA);
     clock.tick(5000);
-    await flush();
     const session = await starting;
     await session.ready;
     return session;
@@ -42,7 +45,11 @@ describe("project observation before language server scans", () => {
     watch(rootC);
     mock.method(lumine.project, "getPaths", () => roots);
     mock.method(lumine.project, "getDirectories", () => roots.map((root) => directories.get(root)));
-    mock.method(lumine.project, "getWatcherPromise", (root) => watches.get(root).promise);
+    mock.method(lumine.project, "getWatcherPromise", (root) => {
+      const pending = watches.get(root);
+      pending.requested.resolve();
+      return pending.promise;
+    });
     manager = new LanguageServerManager();
     manager.knownRoots = [...roots];
     const result = { command: "unused-test-server" };
@@ -63,7 +70,11 @@ describe("project observation before language server scans", () => {
       this.state = "stopped";
     });
     notify = mock.method(ServerSession.prototype, "notify", () => {});
-    restart = mock.method(manager, "restart");
+    restarting = Promise.withResolvers();
+    restart = mock.method(manager, "restart", (...args) => {
+      restarting.resolve();
+      return LanguageServerManager.prototype.restart.apply(manager, args);
+    });
   });
   afterEach(async () => manager.deactivate());
 
@@ -106,7 +117,7 @@ describe("project observation before language server scans", () => {
   it("waits before resolving or starting and ignores unrelated project roots", async () => {
     roots = [rootA, rootB];
     const starting = begin();
-    await flush();
+    await requested(rootA);
     assert.equal(adapter.resolveServer.mock.callCount(), 0);
     assert.equal(start.mock.callCount(), 0);
     assert.deepEqual(globalThis.callArgs(lumine.project.getWatcherPromise), [[rootA]]);
@@ -130,9 +141,10 @@ describe("project observation before language server scans", () => {
     using clock = useClock(t);
 
     const starting = begin();
-    await flush();
+    await requested(rootA);
     clock.tick(4999);
-    await flush();
+    // Let a premature deadline propagate through startup before checking the boundary.
+    await setImmediate();
     assert.equal(start.mock.callCount(), 0);
     clock.tick(1);
     const session = await starting;
@@ -143,11 +155,11 @@ describe("project observation before language server scans", () => {
 
   it("cancels a pending wait without waiting for the watch or deadline", async () => {
     const starting = begin();
-    await flush();
+    await requested(rootA);
     manager.cancelController(manager.controllerForRoute(adapter, rootA));
     assert.equal(await starting, null);
     ready(rootA);
-    await flush();
+    await setImmediate();
     assert.equal(start.mock.callCount(), 0);
     assert.equal(restart.mock.callCount(), 0);
   });
@@ -157,12 +169,10 @@ describe("project observation before language server scans", () => {
 
     adapter.sessionScope = "workspace";
     roots = [rootA, rootB];
-    const session = await afterGrace(clock, begin());
+    const session = await afterGrace(clock);
     ready(rootA);
     ready(rootB);
-    await flush();
-    assert.deepEqual(globalThis.callArgs(restart), [[session]]);
-    await restart.mock.calls.at(-1).result;
+    await expectRecovery(session);
     assert.equal(start.mock.callCount(), 2);
   });
 
@@ -170,13 +180,17 @@ describe("project observation before language server scans", () => {
     using clock = useClock(t);
 
     const resolved = Promise.withResolvers();
-    adapter.resolveServer.mock.mockImplementation(() => resolved.promise);
+    const resolving = Promise.withResolvers();
+    adapter.resolveServer.mock.mockImplementation(() => {
+      resolving.resolve();
+      return resolved.promise;
+    });
     const starting = begin();
-    await flush();
+    await requested(rootA);
     clock.tick(5000);
-    await flush();
+    await resolving.promise;
     ready(rootA);
-    await flush();
+    await setImmediate();
     resolved.resolve({ command: "unused-test-server" });
     const session = await starting;
     await session.ready;
@@ -191,60 +205,66 @@ describe("project observation before language server scans", () => {
     manager.knownRoots = [...roots];
     ready(rootA);
     ready(rootC);
-    const session = await afterGrace(clock, begin());
+    const session = await afterGrace(clock);
     const settling = Promise.withResolvers();
-    session.ready = settling.promise;
+    const waiting = Promise.withResolvers();
+    session.ready = {
+      then(resolve, reject) {
+        waiting.resolve();
+        return settling.promise.then(resolve, reject);
+      },
+    };
     ready(rootB);
-    await flush();
+    await waiting.promise;
     roots = [rootA, rootB];
     await manager.projectPathsChanged();
     settling.resolve();
-    await flush();
-    assert.deepEqual(globalThis.callArgs(restart), [[session]]);
-    await restart.mock.calls.at(-1).result;
+    await expectRecovery(session);
   });
 
+  // Late watch callbacks are detached. Check for an unwanted restart only
+  // after their promise chains have settled, without advancing the fake clock.
   it("does not recover a removed root or a canceled session", async (t) => {
     using clock = useClock(t);
 
-    await afterGrace(clock, begin());
+    await afterGrace(clock);
     roots = [];
     await manager.projectPathsChanged();
     ready(rootA);
-    await flush();
+    await setImmediate();
     assert.equal(restart.mock.callCount(), 0);
   });
 
   it("does not restart when a timed-out watch ultimately fails", async (t) => {
     using clock = useClock(t);
 
-    await afterGrace(clock, begin());
+    await afterGrace(clock);
     watches.get(rootA).reject(new Error("watch unavailable"));
-    await flush();
+    await setImmediate();
     assert.equal(restart.mock.callCount(), 0);
   });
 
   it("does not revive a canceled degraded session when its watch becomes ready", async (t) => {
     using clock = useClock(t);
 
-    const session = await afterGrace(clock, begin());
+    const session = await afterGrace(clock);
     manager.cancelController(manager.controllerForSession(session));
     ready(rootA);
-    await flush();
+    await setImmediate();
     assert.equal(restart.mock.callCount(), 0);
   });
 
   it("ignores a late ready from a replaced watch at the same path", async (t) => {
     using clock = useClock(t);
 
-    await afterGrace(clock, begin());
+    await afterGrace(clock);
     const oldWatch = watches.get(rootA);
     const directory = directories.get(rootA);
     watch(rootA);
     directories.set(rootA, directory);
     ready(rootA);
     oldWatch.resolve(oldWatch.handle);
-    await flush();
+    await setImmediate();
     assert.equal(restart.mock.callCount(), 0);
   });
 
@@ -255,7 +275,7 @@ describe("project observation before language server scans", () => {
     await session.ready;
     roots = [rootA, rootB];
     const announcing = manager.projectPathsChanged();
-    await flush();
+    await requested(rootB);
     assert.equal(notify.mock.callCount(), 0);
     assert.deepEqual(
       manager.workspaceFolders(session).map((folder) => folder.uri),
@@ -263,16 +283,14 @@ describe("project observation before language server scans", () => {
     );
     ready(rootB);
     await announcing;
-    assert.ok(
-      notify.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          "workspace/didChangeWorkspaceFolders",
-          {
-            event: { added: [manager.folderOf(rootB)], removed: [] },
-          },
-        ]),
-      ),
-    );
+    assert.deepEqual(globalThis.callArgs(notify), [
+      [
+        "workspace/didChangeWorkspaceFolders",
+        {
+          event: { added: [manager.folderOf(rootB)], removed: [] },
+        },
+      ],
+    ]);
     assert.equal(restart.mock.callCount(), 0);
     assert.deepEqual(
       manager.workspaceFolders(session).map((folder) => folder.uri),
@@ -287,7 +305,7 @@ describe("project observation before language server scans", () => {
     await session.ready;
     roots = [rootA, rootB];
     const first = manager.projectPathsChanged();
-    await flush();
+    await requested(rootB);
     roots = [rootA, rootB, rootC];
     const second = manager.projectPathsChanged();
     ready(rootB);
@@ -308,12 +326,11 @@ describe("project observation before language server scans", () => {
     await session.ready;
     roots = [rootA, rootB];
     const first = manager.projectPathsChanged();
-    await flush();
+    await requested(rootB);
     roots = [rootA];
     await manager.projectPathsChanged();
     ready(rootB);
     await first;
-    await flush();
     assert.equal(notify.mock.callCount(), 0);
     assert.equal(restart.mock.callCount(), 0);
   });
@@ -327,14 +344,12 @@ describe("project observation before language server scans", () => {
     await session.ready;
     roots = [rootA, rootB];
     const announcing = manager.projectPathsChanged();
-    await flush();
+    await requested(rootB);
     clock.tick(5000);
     await announcing;
     assert.equal(notify.mock.callCount(), 1);
     ready(rootB);
-    await flush();
-    assert.deepEqual(globalThis.callArgs(restart), [[session]]);
-    await restart.mock.calls.at(-1).result;
+    await expectRecovery(session);
   });
 
   it("waits for a newly adopted root before routing it to a multi-root server", async () => {
@@ -343,7 +358,7 @@ describe("project observation before language server scans", () => {
     await session.ready;
     roots = [rootA, rootB];
     const adopting = manager.adoptFolder(adapter, rootB);
-    await flush();
+    await requested(rootB);
     assert.equal(session.folders.has(rootB), false);
     assert.equal(notify.mock.callCount(), 0);
     ready(rootB);
@@ -398,9 +413,13 @@ describe("project observation before language server scans", () => {
       onDidError() {},
       dispose: mock.fn(),
     };
-    mock.method(lumine.fileWatchClient, "watchDirectory", () => watcher);
+    const watching = Promise.withResolvers();
+    mock.method(lumine.fileWatchClient, "watchDirectory", () => {
+      watching.resolve();
+      return watcher;
+    });
     const starting = manager.ensureSession(adapter, rootB);
-    await flush();
+    await watching.promise;
     assert.deepEqual(globalThis.callArgs(lumine.fileWatchClient.watchDirectory), [
       [
         rootB,

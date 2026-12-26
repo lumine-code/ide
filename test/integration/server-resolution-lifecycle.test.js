@@ -1,13 +1,9 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
 const Manager = require("../../lib/language-server-manager");
 const Session = require("../../lib/server-session");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
-const flush = async () => {
-  for (let tick = 0; tick < 100; tick++) await Promise.resolve();
-};
 
 describe("server resolution ownership", () => {
   let manager;
@@ -99,15 +95,13 @@ describe("server resolution ownership", () => {
     assert.equal(manager.sessionForRoute(adapter, rootPath), source);
   });
   it("aborts a superseded probe context while completing the newest generation", async () => {
-    let firstContext, finish;
-    let entered;
-    const firstEntered = new Promise((resolve) => (entered = resolve));
+    const entered = Promise.withResolvers();
+    const resolution = Promise.withResolvers();
     let calls = 0;
     const adapter = adapterFor((context) => {
       if (calls++ === 0) {
-        firstContext = context;
-        entered();
-        return new Promise((resolve) => (finish = resolve));
+        entered.resolve(context);
+        return resolution.promise;
       }
       return { command: "new-server" };
     });
@@ -119,35 +113,31 @@ describe("server resolution ownership", () => {
       this.state = "stopped";
     });
     const original = manager.ensureSession(adapter, rootPath);
-    await firstEntered;
+    const firstContext = await entered.promise;
     const restart = manager.restartAdapter(adapter);
-    await flush();
     assert.equal(firstContext.signal.aborted, true);
     assert.throws(firstContext.getManagedServer, (error) => error.name === "AbortError");
-    await assert.rejects(
-      firstContext.resolver.findExecutables("anything"),
-      (actualError) => actualError != null && isDeepStrictEqual(actualError.name, "AbortError"),
-    );
-    finish({ command: "old-server" });
+    await assert.rejects(firstContext.resolver.findExecutables("anything"), { name: "AbortError" });
+    resolution.resolve({ command: "old-server" });
     const [replacement] = await restart;
     assert.equal(await original, replacement);
     assert.equal(replacement.launch.command, "new-server");
     assert.equal(Session.prototype.start.mock.callCount(), 1);
   });
   it("cancels a borrowed resolver when the manager lifetime ends", async () => {
-    let entered, finish;
-    const started = new Promise((resolve) => (entered = resolve));
+    const started = Promise.withResolvers();
+    const validation = Promise.withResolvers();
     const pending = manager.serverResolver.select({
       configuredPath: process.execPath,
       validate: () => {
-        entered();
-        return new Promise((resolve) => (finish = resolve));
+        started.resolve();
+        return validation.promise;
       },
     });
-    await started;
+    await started.promise;
     const outcome = pending.catch((error) => error);
     await manager.deactivate();
     assert.equal((await outcome).name, "AbortError");
-    finish();
+    validation.resolve();
   });
 });

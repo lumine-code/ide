@@ -7,9 +7,6 @@ const crypto = require("node:crypto");
 const Manager = require("../../lib/language-server-manager");
 const ManagedServers = require("../../lib/managed-servers");
 
-const flush = async () => {
-  for (let tick = 0; tick < 100; tick++) await Promise.resolve();
-};
 const outcome = (promise) =>
   promise.then(
     (value) => ({ value }),
@@ -88,76 +85,7 @@ describe("managed installation ownership", () => {
     fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
-  it("queues uninstall behind the same adapter's in-progress installation", async () => {
-    const entered = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    register(async (context) => {
-      entered.resolve();
-      await release.promise;
-      return writePayload(context);
-    });
-    const install = outcome(managed.install("installation-test", { version: "1.0.0" }));
-    await entered.promise;
-    let removed = false;
-    const uninstall = outcome(managed.uninstall("installation-test").then(() => (removed = true)));
-    await flush();
-    assert.equal(removed, false);
-    release.resolve();
-    assert.equal((await install).error, undefined);
-    assert.equal((await uninstall).error, undefined);
-    assert.equal(fs.existsSync(payloadPath()), false);
-    assert.equal(managed.installationStatus("installation-test"), null);
-    assert.deepEqual(transientPaths(), []);
-  });
-
-  it("serializes concurrent versions and keeps the last requested version", async () => {
-    const entered = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    const versions = [];
-    register(async (context) => {
-      versions.push(context.version);
-      if (context.version === "1.0.0") {
-        entered.resolve();
-        await release.promise;
-      }
-      return writePayload(context);
-    });
-    const first = outcome(managed.install("installation-test", { version: "1.0.0" }));
-    await entered.promise;
-    const second = outcome(managed.install("installation-test", { version: "2.0.0" }));
-    await flush();
-    assert.deepEqual(versions, ["1.0.0"]);
-    release.resolve();
-    assert.equal((await first).error, undefined);
-    assert.equal((await second).error, undefined);
-    assert.deepEqual(versions, ["1.0.0", "2.0.0"]);
-    assert.equal(fs.readFileSync(payloadPath(), "utf8"), "2.0.0");
-    assert.deepEqual(transientPaths(), []);
-  });
-
-  it("does not block a different adapter behind a stuck installation hook", async () => {
-    const entered = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    register(async (context) => {
-      entered.resolve();
-      await release.promise;
-      return writePayload(context);
-    });
-    register(writePayload, "independent-test");
-    const first = outcome(managed.install("installation-test", { version: "1.0.0" }));
-    await entered.promise;
-    try {
-      // The unrelated hook stays blocked until this installation has committed.
-      await managed.install("independent-test", { version: "2.0.0" });
-      assert.equal(fs.readFileSync(payloadPath("independent-test"), "utf8"), "2.0.0");
-      assert.equal(fs.existsSync(payloadPath()), false);
-    } finally {
-      release.resolve();
-      await first;
-    }
-  });
-
-  it("checks an update against the installation left by its queued predecessor", async () => {
+  const holdFirstInstall = async () => {
     const entered = Promise.withResolvers();
     const release = Promise.withResolvers();
     const versions = [];
@@ -169,15 +97,68 @@ describe("managed installation ownership", () => {
       }
       return writePayload(context);
     });
-    adapter.latestServerVersion = mock.fn(async () => "2.0.0");
-    const install = outcome(managed.install(adapter.id, { version: "1.0.0" }));
+    const first = outcome(managed.install(adapter.id, { version: "1.0.0" }));
     await entered.promise;
+    // A queued operation must not even begin waiting for the lease until
+    // the previous installation has published its successful completion.
+    const transitions = [];
+    managed.onDidChangeInstallation(({ adapterId, status }) => {
+      if (adapterId === adapter.id && (status === "waiting" || status === null))
+        transitions.push(status);
+    });
+    const finish = async () => {
+      release.resolve();
+      assert.equal((await first).error, undefined);
+    };
+    return { adapter, versions, transitions, finish };
+  };
+
+  it("queues uninstall behind the same adapter's in-progress installation", async () => {
+    const { adapter, transitions, finish } = await holdFirstInstall();
+    let removed = false;
+    const uninstall = outcome(managed.uninstall(adapter.id).then(() => (removed = true)));
+    await finish();
+    assert.equal(removed, false);
+    assert.equal((await uninstall).error, undefined);
+    assert.deepEqual(transitions, [null, "waiting", null]);
+    assert.equal(fs.existsSync(payloadPath()), false);
+    assert.equal(managed.installationStatus(adapter.id), null);
+    assert.deepEqual(transientPaths(), []);
+  });
+
+  it("serializes concurrent versions and keeps the last requested version", async () => {
+    const { adapter, versions, transitions, finish } = await holdFirstInstall();
+    const second = outcome(managed.install(adapter.id, { version: "2.0.0" }));
+    await finish();
+    assert.deepEqual(versions, ["1.0.0"]);
+    assert.equal((await second).error, undefined);
+    assert.deepEqual(transitions, [null, "waiting", null]);
+    assert.deepEqual(versions, ["1.0.0", "2.0.0"]);
+    assert.equal(fs.readFileSync(payloadPath(), "utf8"), "2.0.0");
+    assert.deepEqual(transientPaths(), []);
+  });
+
+  it("does not block a different adapter behind a stuck installation hook", async () => {
+    const { finish } = await holdFirstInstall();
+    register(writePayload, "independent-test");
+    try {
+      // The unrelated hook stays blocked until this installation has committed.
+      await managed.install("independent-test", { version: "2.0.0" });
+      assert.equal(fs.readFileSync(payloadPath("independent-test"), "utf8"), "2.0.0");
+      assert.equal(fs.existsSync(payloadPath()), false);
+    } finally {
+      await finish();
+    }
+  });
+
+  it("checks an update against the installation left by its queued predecessor", async () => {
+    const { adapter, versions, transitions, finish } = await holdFirstInstall();
+    adapter.latestServerVersion = mock.fn(async () => "2.0.0");
     const update = outcome(managed.update(adapter.id));
-    await flush();
+    await finish();
     assert.equal(adapter.latestServerVersion.mock.callCount(), 0);
-    release.resolve();
-    assert.equal((await install).error, undefined);
     assert.equal((await update).value.version, "2.0.0");
+    assert.deepEqual(transitions, [null, "waiting", null]);
     assert.deepEqual(versions, ["1.0.0", "2.0.0"]);
     assert.equal(fs.readFileSync(payloadPath(), "utf8"), "2.0.0");
   });
@@ -265,12 +246,12 @@ describe("managed installation ownership", () => {
     let api;
     const adapter = register();
     await managed.install(adapter.id, { version: "1.0.0" });
-    adapter.latestServerVersion = async (capabilities) => {
+    adapter.latestServerVersion = mock.fn(async (capabilities) => {
       api = capabilities;
       entered.resolve();
       await release.promise;
       return "2.0.0";
-    };
+    });
     const caller = new AbortController();
     const update = outcome(managed.update(adapter.id, { signal: caller.signal }));
     await entered.promise;
@@ -284,7 +265,8 @@ describe("managed installation ownership", () => {
       release.resolve();
       await update;
     }
-    await flush();
+    await adapter.latestServerVersion.mock.calls[0].result;
+    await conditionPromise(() => !managed.controller.queues.has(adapter.id));
     assert.equal(fs.readFileSync(payloadPath(), "utf8"), "1.0.0");
   });
 
@@ -390,12 +372,12 @@ describe("managed installation ownership", () => {
       },
     };
     manager.registerAdapter(adapter);
-    managed.fetchUrl = async (url, options) => {
+    managed.fetchUrl = mock.fn(async (url, options) => {
       requests.push({ url, options });
       entered.resolve(options);
       await release.promise;
       return response(payload);
-    };
+    });
     const caller = new AbortController();
     const install = outcome(
       managed.install(adapter.id, { version: "1.0.0", signal: caller.signal }),
@@ -408,7 +390,8 @@ describe("managed installation ownership", () => {
       await conditionPromise(() => transientPaths().length === 0);
       assert.deepEqual(transientPaths(), []);
       release.resolve();
-      await flush();
+      await managed.fetchUrl.mock.calls[0].result;
+      await conditionPromise(() => !managed.controller.queues.has(adapter.id));
       assert.equal(requests.length, 1);
       assert.equal(fs.existsSync(path.join(storageRoot, adapter.id)), false);
       assert.deepEqual(transientPaths(), []);
@@ -474,7 +457,7 @@ describe("managed installation ownership", () => {
       assert.equal(replacement.installServer.mock.callCount(), 1);
       const settledEvents = events.slice();
       await conditionPromise(() => transientPaths().length === 0);
-      await flush();
+      assert.equal(managed.controller.queues.has(replacement.id), false);
       assert.equal(fs.readFileSync(payloadPath(), "utf8"), "2.0.0");
       assert.equal(managed.installFor(replacement).version, "2.0.0");
       assert.deepEqual(events, settledEvents);

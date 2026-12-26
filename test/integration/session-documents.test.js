@@ -66,6 +66,29 @@ describe("session document ownership", () => {
   const messages = (method) =>
     globalThis.callArgs(session.connection.notify).filter(([name]) => name === method);
 
+  const holdOpenWrite = () => {
+    const started = Promise.withResolvers();
+    const written = Promise.withResolvers();
+    session.connection.notify.mock.mockImplementation((method) => {
+      if (method !== "textDocument/didOpen") return;
+      started.resolve();
+      return written.promise;
+    });
+    return { started: started.promise, finish: written.resolve };
+  };
+
+  const holdFirstProjection = (fresh) => {
+    const started = Promise.withResolvers();
+    const projection = Promise.withResolvers();
+    mock.method(editor, "whenGrammarSettled", async () => true);
+    session.adapter.getDocumentProjection = mock.fn(() => fresh);
+    session.adapter.getDocumentProjection.mock.mockImplementationOnce(() => {
+      started.resolve();
+      return projection.promise;
+    });
+    return { started: started.promise, resolve: projection.resolve };
+  };
+
   it("does not transfer null-grammar text and closes a live document when None is selected", async () => {
     const grammar = editor.getGrammar();
     assert.notEqual(grammar, lumine.grammars.nullGrammar);
@@ -82,11 +105,13 @@ describe("session document ownership", () => {
     assert.equal(messages("textDocument/didClose").length, 1);
     session.connection.notify.mock.resetCalls();
     editor.insertText("changed");
-    await Promise.resolve();
     assert.equal(session.connection.notify.mock.callCount(), 0);
     editor.setGrammar(grammar);
     await documents.openEditor(editor);
-    assert.equal(messages("textDocument/didOpen").length, 1);
+    assert.deepEqual(
+      globalThis.callArgs(session.connection.notify).map(([method]) => method),
+      ["textDocument/didOpen"],
+    );
   });
 
   it("does not retain an editor destroyed before document attachment", async () => {
@@ -123,7 +148,7 @@ describe("session document ownership", () => {
     assert.equal(messages("textDocument/didOpen").length, 1);
     session.connection.notify.mock.resetCalls();
     editor.insertText("changed");
-    for (let index = 0; index < 20; index++) await Promise.resolve();
+    await documents.waitForDocumentSync(documents.items.get(C.uriKey(uri)));
     assert.equal(messages("textDocument/didChange").length, 1);
   });
 
@@ -136,22 +161,16 @@ describe("session document ownership", () => {
     mock.method(lumine.workspace, "getTextEditors", () => getTextEditorsResult);
     const manager = Object.create(LanguageServerManager.prototype);
     manager.attachEditor = (item) => documents.openEditor(item);
-    const writing = Promise.withResolvers();
-    const written = Promise.withResolvers();
-    session.connection.notify.mock.mockImplementation((method) => {
-      if (method !== "textDocument/didOpen") return;
-      writing.resolve();
-      return written.promise;
-    });
+    const write = holdOpenWrite();
 
     const attaching = manager.reattachAll();
-    await writing.promise;
+    await write.started;
     const document = documents.items.get(C.uriKey(uri));
     try {
       assert.equal(document.editors.has(editor), true);
       assert.equal(document.editors.has(split), false);
     } finally {
-      written.resolve();
+      write.finish();
       await attaching;
     }
     assert.equal(documents.items.get(C.uriKey(uri)), document);
@@ -169,8 +188,9 @@ describe("session document ownership", () => {
       isCurrent: () => true,
     });
     await documents.openEditor(editor);
+    const original = documents.items.get(C.uriKey(uri));
     await documents.openEditor(bad);
-    for (let index = 0; index < 60; index++) await Promise.resolve();
+    assert.equal(documents.items.get(C.uriKey(uri)), original);
     assert.equal(documents.items.size, 1);
     assert.equal(documents.items.get(C.uriKey(uri)).editor, editor);
     assert.equal(messages("textDocument/didClose").length, 0);
@@ -193,14 +213,10 @@ describe("session document ownership", () => {
 
   it("cancels an unattached edit projection across None and resumes independently", async () => {
     const grammar = editor.getGrammar();
-    const previousProjection = Promise.withResolvers();
-    mock.method(editor, "whenGrammarSettled", async () => true);
     const fresh = { text: "fresh", isCurrent: () => true };
-    session.adapter.getDocumentProjection = mock.fn(
-      globalThis.mockResult.sequence([previousProjection.promise, fresh]),
-    );
+    const previousProjection = holdFirstProjection(fresh);
     const previous = documents.projectionForEdits(editor, uri).catch((error) => error);
-    for (let index = 0; index < 10; index++) await Promise.resolve();
+    await previousProjection.started;
     assert.equal(session.adapter.getDocumentProjection.mock.callCount(), 1);
     editor.setGrammar(lumine.grammars.nullGrammar);
     editor.setGrammar(grammar);
@@ -213,22 +229,15 @@ describe("session document ownership", () => {
 
   it("discards an old projection after None and an immediate grammar restore", async () => {
     const grammar = editor.getGrammar();
-    const previousProjection = Promise.withResolvers();
-    mock.method(editor, "whenGrammarSettled", async () => true);
-    session.adapter.getDocumentProjection = mock.fn(
-      globalThis.mockResult.sequence([
-        previousProjection.promise,
-        {
-          text: "fresh projection",
-          isCurrent: () => true,
-        },
-      ]),
-    );
+    const previousProjection = holdFirstProjection({
+      text: "fresh projection",
+      isCurrent: () => true,
+    });
     const previous = documents.openEditor(editor).then(
       () => ({}),
       (error) => ({ error }),
     );
-    for (let index = 0; index < 10; index++) await Promise.resolve();
+    await previousProjection.started;
     assert.equal(session.adapter.getDocumentProjection.mock.callCount(), 1);
     editor.setGrammar(lumine.grammars.nullGrammar);
     editor.setGrammar(grammar);
@@ -237,7 +246,8 @@ describe("session document ownership", () => {
     const current = documents.items.get(C.uriKey(uri));
     assert.equal(current.projection.text, "fresh projection");
     previousProjection.resolve({ text: "old projection", isCurrent: () => true });
-    for (let index = 0; index < 10; index++) await Promise.resolve();
+    await documents.waitForDocumentSync(current);
+    assert.equal(current.projection.text, "fresh projection");
     assert.equal(documents.items.get(C.uriKey(uri)), current);
     assert.equal(messages("textDocument/didOpen").length, 1);
   });
@@ -296,14 +306,13 @@ describe("session document ownership", () => {
   });
 
   it("waits for didOpen before letting a second attachment complete", async () => {
-    const write = Promise.withResolvers();
-    session.connection.notify.mock.mockImplementation(() => write.promise);
+    const write = holdOpenWrite();
     const first = documents.openEditor(editor);
     let joined = false;
     const second = documents.openEditor(editor).then(() => (joined = true));
-    await Promise.resolve();
+    await write.started;
     assert.equal(joined, false);
-    write.resolve();
+    write.finish();
     await Promise.all([first, second]);
     assert.equal(messages("textDocument/didOpen").length, 1);
   });
@@ -729,8 +738,7 @@ describe("session document ownership", () => {
   });
 
   it("refuses a temporary callback after its session generation was disposed", async () => {
-    const write = Promise.withResolvers();
-    session.connection.notify.mock.mockImplementation(() => write.promise);
+    const write = holdOpenWrite();
     const callback = mock.fn();
     const opening = documents.withTemporaryDocument(
       { uri: `${uri}?temporary=1`, languageId: "test", text: "temporary" },
@@ -739,9 +747,9 @@ describe("session document ownership", () => {
     const rejected = assert.rejects(opening, {
       message: "Temporary language server document is no longer open",
     });
-    await Promise.resolve();
+    await write.started;
     documents.dispose();
-    write.resolve();
+    write.finish();
     await rejected;
     assert.equal(callback.mock.callCount(), 0);
     assert.equal(messages("textDocument/didClose").length, 0);

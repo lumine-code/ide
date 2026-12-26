@@ -3,9 +3,6 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { selectAdapters } = require("../../lib/adapter-selection");
-const flush = async () => {
-  for (let i = 0; i < 80; i++) await Promise.resolve();
-};
 describe("exclusive adapter selection", () => {
   it("keeps ungrouped peers and deterministically selects by preference, priority and ID", () => {
     const a = { id: "a", exclusiveGroup: "engine" },
@@ -118,17 +115,20 @@ describe("exclusive adapter controller lifecycle", () => {
       stopping = Promise.withResolvers();
     old.process = { exitCode: null, signalCode: null };
     old.processExited = false;
-    old.stop = () => stopping.promise;
+    const controller = manager.controllerForSession(old);
+    old.stop = mock.fn(() => stopping.promise);
     mock.method(console, "error", () => {});
     manager.registerAdapter(b);
     const replacing = manager.ensureSession(b, root, { editor });
-    await flush();
+    assert.equal(old.stop.mock.callCount(), 1);
+    assert.equal(manager.sessionExitWaiters.has(old), true);
     assert.equal(b.resolveServer.mock.callCount(), 0);
     assert.equal(starts.mock.callCount(), 1);
     old.state = "stopped";
     stopping.reject(new Error("The old child survived shutdown"));
-    await flush();
+    await controller.shutdownPromise;
     assert.equal(b.resolveServer.mock.callCount(), 0);
+    assert.equal(starts.mock.callCount(), 1);
     old.processExited = true;
     manager.didExitProcess(old);
     assert.equal((await replacing).adapter, b);
@@ -138,10 +138,14 @@ describe("exclusive adapter controller lifecycle", () => {
     const resolution = Promise.withResolvers(),
       a = makeAdapter("a"),
       b = makeAdapter("b", 1);
-    a.resolveServer.mock.mockImplementation(() => resolution.promise);
+    const entered = Promise.withResolvers();
+    a.resolveServer.mock.mockImplementation(() => {
+      entered.resolve();
+      return resolution.promise;
+    });
     manager.registerAdapter(a);
     const first = manager.ensureSession(a, root, { editor });
-    await flush();
+    await entered.promise;
     assert.notEqual(a.resolveServer.mock.callCount(), 0);
     manager.registerAdapter(b);
     const replacement = await manager.ensureSession(b, root, { editor });
