@@ -553,23 +553,25 @@ The hook receives the operation's `signal`, also exposed as `api.signal`. Pass i
 
 A completed installation expires its signal after delivering the operation's result. Retain the returned install record when needed, and acquire fresh helpers for later work.
 
-| primitive                                          |                                                                                                                                                |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `resolver`                                         | shared path validation, selection and launch helpers for SDK checks and custom installation logic                                              |
-| `signal`                                           | the current operation's lifetime signal                                                                                                        |
-| `latestGithubRelease(repository, { preRelease })`  | `{ version, tag, assets: [{ name, url, size, digest? }] }`; throws with the status rather than resolving empty                                 |
-| `githubReleaseByTag(repository, tag)`              | the same shape                                                                                                                                 |
-| `npmPackageLatestVersion(name, { tag })`           | version selected by an npm dist-tag; `tag` defaults to `latest`, and may select a supported prerelease channel such as `rc`                    |
-| `npmPackageInstalledVersion(name, directory)`      | `null` when absent                                                                                                                             |
-| `npmInstallPackage(name, version, directory)`      | installs the package and its tree; `--omit=dev --ignore-scripts`                                                                               |
-| `downloadFile(url, destination, { type, digest })` | verifies an optional `algorithm:hex` digest before writing or extracting; `type` ∈ `uncompressed` \| `gzip` \| `gzip-tar` \| `xz-tar` \| `zip` |
-| `makeFileExecutable(path)`                         | no-op on Windows                                                                                                                               |
-| `verifyFileChecksum(path, digest)`                 | verifies an already-written file against an `algorithm:hex` digest                                                                             |
-| `setServerInstallationStatus(status)`              | `waiting` \| `checking` \| `downloading` \| `installing` \| `failed` \| `null`                                                                 |
+| primitive                                          |                                                                                                                             |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `resolver`                                         | shared path validation, selection and launch helpers for SDK checks and custom installation logic                           |
+| `signal`                                           | the current operation's lifetime signal                                                                                     |
+| `latestGithubRelease(repository, { preRelease })`  | `{ version, tag, assets: [{ name, url, size, digest? }] }`; throws with the status rather than resolving empty              |
+| `githubReleaseByTag(repository, tag)`              | the same shape                                                                                                              |
+| `npmPackageLatestVersion(name, { tag })`           | version selected by an npm dist-tag; `tag` defaults to `latest`, and may select a supported prerelease channel such as `rc` |
+| `npmPackageInstalledVersion(name, directory)`      | `null` when absent                                                                                                          |
+| `npmInstallPackage(name, version, directory)`      | installs the package and its tree; `--omit=dev --ignore-scripts`                                                            |
+| `downloadFile(url, destination, { type, digest })` | streams the payload to a private file and checks an optional `algorithm:hex` digest before publication or extraction        |
+| `makeFileExecutable(path)`                         | no-op on Windows                                                                                                            |
+| `verifyFileChecksum(path, digest)`                 | verifies an already-written file against an `algorithm:hex` digest                                                          |
+| `setServerInstallationStatus(status)`              | `waiting` \| `checking` \| `downloading` \| `installing` \| `failed` \| `null`                                              |
 
 Two things to know. **`managedServer` and `installServer` are mutually exclusive** — declaring both leaves it ambiguous which one fills the staging directory, and is rejected at `registerAdapter`. And a custom installer still owns verification policy: pass the release asset's `digest` to `downloadFile`, or call `verifyFileChecksum` for a file acquired another way; omitting both is an explicit unverified download.
 
 A custom npm installer can declare `installServerNpmOverrides` when the IDE service advertises `supportsInstallServerNpmOverrides`. IDE writes the staging `package.json` before it calls `installServer`. These overrides use the same structure and reinstall policy as `managedServer.npmOverrides`.
+
+For `uncompressed` and `gzip`, the destination names a single file. The installer replaces it only after verification and any decompression finish. For `gzip-tar`, `xz-tar` and `zip`, the destination names the extraction directory. The supplied digest always covers the downloaded bytes.
 
 XZ tar archives use a small WebAssembly decoder and the existing Node tar implementation, without a native decompressor or host archive tool. Extraction validates the complete entry list before writing files: only regular files and directories are accepted, traversal and ambiguous paths are refused, and existing files or directory links cannot be overwritten or followed. Component stripping and executable permissions are preserved; temporary decoded tar data is removed after success or failure.
 

@@ -14,14 +14,6 @@ const { setTimeout: sleep } = require("node:timers/promises");
 const { setTimeout: schedule, clearTimeout: cancelTimer } = require("node:timers");
 const { ZipFile } = require("yazl");
 
-const deferred = () => {
-  let resolve, reject;
-  const promise = new Promise((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-};
 const response = (body) => ({
   ok: true,
   status: 200,
@@ -90,7 +82,7 @@ describe("Installation I/O ownership", () => {
   });
 
   it("cancels metadata that ignores abort without waiting for response headers", async () => {
-    const transfer = deferred();
+    const transfer = Promise.withResolvers();
     let signal;
     sources.fetchUrl = (_url, init) => {
       signal = init.signal;
@@ -128,9 +120,119 @@ describe("Installation I/O ownership", () => {
     assert.equal(sources.fetchUrl.mock.callCount(), 0);
   });
 
+  function streamingResponse(source) {
+    return {
+      status: 200,
+      ok: true,
+      body: new ReadableStream(source),
+      arrayBuffer() {
+        throw new Error("The installer buffered a streamed response.");
+      },
+    };
+  }
+
+  it("publishes verified chunks atomically and rechecks the file without reading it all", async (t) => {
+    const target = path.join(scratch, "server");
+    const payload = Buffer.alloc(512 * 1024, 17);
+    const digest = "sha512:" + crypto.createHash("sha512").update(payload).digest("hex");
+    fs.writeFileSync(target, "previous");
+    const first = Promise.withResolvers();
+    let stream;
+    const response = streamingResponse({
+      start(controller) {
+        stream = controller;
+        controller.enqueue(payload.subarray(0, 100000));
+      },
+      pull() {
+        first.resolve();
+      },
+    });
+    sources.fetchUrl = async () => response;
+    const pending = api.downloadFile("https://fixture/server", target, { digest });
+    await Promise.race([first.promise, pending]);
+    assert.equal(fs.readFileSync(target, "utf8"), "previous");
+    stream.enqueue(payload.subarray(100000));
+    stream.close();
+    assert.equal(await pending, target);
+    assert.deepEqual(fs.readFileSync(target), payload);
+    assert.deepEqual(fs.readdirSync(scratch), ["server"]);
+    const readFile = fs.promises.readFile;
+    t.mock.method(fs.promises, "readFile", (file, ...args) => {
+      assert.notEqual(file, target);
+      return readFile(file, ...args);
+    });
+    await api.verifyFileChecksum(target, digest);
+  });
+
+  it("cancels a stalled web stream, closes its writer and leaves an earlier file intact", async (t) => {
+    const target = path.join(scratch, "server");
+    fs.writeFileSync(target, "previous");
+    const accepted = Promise.withResolvers();
+    const cancel = t.mock.fn();
+    const response = streamingResponse({
+      start(controller) {
+        controller.enqueue(Buffer.from("unfinished"));
+      },
+      pull() {
+        accepted.resolve();
+      },
+      cancel: () => cancel(),
+    });
+    sources.fetchUrl = async () => response;
+    const pending = api.downloadFile("https://fixture/server", target);
+    await Promise.race([accepted.promise, pending]);
+    owner.abort();
+    await assert.rejects(pending, (error) => error === owner.signal.reason);
+    assert.equal(cancel.mock.callCount(), 1);
+    assert.equal(fs.readFileSync(target, "utf8"), "previous");
+    assert.deepEqual(fs.readdirSync(scratch), ["server"]);
+  });
+
+  it("discards a partial transfer and verifies only the retried body", async () => {
+    let attempts = 0;
+    sources.fetchPolicy = { attempts: 2, delay: () => {} };
+    sources.fetchUrl = async () => {
+      if (++attempts > 1) return new Response("good bytes");
+      return streamingResponse({
+        start(controller) {
+          controller.enqueue(Buffer.from("partial"));
+        },
+        pull(controller) {
+          controller.error(Object.assign(new Error("reset"), { code: "ECONNRESET" }));
+        },
+      });
+    };
+    const target = path.join(scratch, "server");
+    const digest = "sha256:" + crypto.createHash("sha256").update("good bytes").digest("hex");
+    await api.downloadFile("https://fixture/server", target, { digest });
+    assert.equal(attempts, 2);
+    assert.equal(fs.readFileSync(target, "utf8"), "good bytes");
+    assert.deepEqual(fs.readdirSync(scratch), ["server"]);
+  });
+
+  it("keeps the previous file and skips extraction after a streamed checksum mismatch", async (t) => {
+    const target = path.join(scratch, "server");
+    fs.writeFileSync(target, "previous");
+    sources.fetchUrl = async () => new Response("bad bytes");
+    const digest = "sha256:" + "0".repeat(64);
+    const extract = t.mock.method(managed, "extract");
+    for (const [file, type] of [
+      [target, "uncompressed"],
+      [path.join(scratch, "missing", "server"), "zip"],
+    ]) {
+      await assert.rejects(
+        api.downloadFile("https://fixture/tool", file, { type, digest }),
+        /published checksum/,
+      );
+    }
+    assert.equal(extract.mock.callCount(), 0);
+    assert.equal(fs.readFileSync(target, "utf8"), "previous");
+    assert.deepEqual(fs.readdirSync(scratch), ["server"]);
+  });
+
   it("cancels a stalled download body and consumes its late rejection", async () => {
-    const body = deferred();
-    const entered = deferred();
+    const body = Promise.withResolvers();
+    const entered = Promise.withResolvers();
     sources.fetchUrl = async () => ({
       ok: true,
       status: 200,
@@ -152,7 +254,7 @@ describe("Installation I/O ownership", () => {
   });
 
   it("never writes a late successful payload after its operation is cancelled", async () => {
-    const transfer = deferred();
+    const transfer = Promise.withResolvers();
     managed.download = () => transfer.promise;
     const target = path.join(scratch, "late", "server");
     const pending = api.downloadFile("https://fixture/server", target);
@@ -168,7 +270,7 @@ describe("Installation I/O ownership", () => {
 
   it("combines a call's cancellation with the owner without expiring the owner", async () => {
     const call = new AbortController();
-    const transfer = deferred();
+    const transfer = Promise.withResolvers();
     managed.download = () => transfer.promise;
     const target = path.join(scratch, "server");
     const pending = api.downloadFile("https://fixture/server", target, { signal: call.signal });
@@ -207,7 +309,7 @@ describe("Installation I/O ownership", () => {
   });
 
   it("checks registration ownership again after a successful download", async () => {
-    const transfer = deferred();
+    const transfer = Promise.withResolvers();
     let active = true;
     const reason = new DOMException("Adapter was removed.", "AbortError");
     api = new InstallApi(
@@ -247,8 +349,8 @@ describe("Installation I/O ownership", () => {
 
   for (const closeBeforeVerification of [true, false]) {
     it(`waits for owned npm retirement with ${closeBeforeVerification ? "early" : "missing"} stdio close`, async () => {
-      const started = deferred();
-      const retirement = deferred();
+      const started = Promise.withResolvers();
+      const retirement = Promise.withResolvers();
       const child = new EventEmitter();
       child.stdout = new PassThrough();
       child.stderr = new PassThrough();
@@ -305,7 +407,7 @@ describe("Installation I/O ownership", () => {
         acquire: (...args) => store.acquire(...args),
         setStatus() {},
       });
-      const started = deferred();
+      const started = Promise.withResolvers();
       const child = new EventEmitter();
       child.stdout = new PassThrough();
       child.stderr = new PassThrough();
@@ -520,7 +622,7 @@ describe("Installation I/O ownership", () => {
   });
 
   it("cancels checksum sidecars and refuses all expired verification policies", async () => {
-    const transfer = deferred();
+    const transfer = Promise.withResolvers();
     sources.fetchUrl = () => transfer.promise;
     const pending = sources.verify(
       Buffer.from("payload"),

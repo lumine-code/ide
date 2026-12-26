@@ -134,6 +134,21 @@ describe("InstallApi", () => {
       assert.equal(fs.readFileSync(target, "utf8"), "#!/bin/sh\n");
     });
 
+    it("verifies the compressed bytes and publishes a single gzip payload as a file", async () => {
+      const payload = require("node:zlib").gzipSync("payload 😀");
+      const digest = `sha256:${crypto.createHash("sha256").update(payload).digest("hex")}`;
+      routes["https://x/tool.gz"] = payload;
+      const target = path.join(scratch, "out", "tool");
+      await api.downloadFile("https://x/tool.gz", target, { type: "gzip", digest });
+      assert.equal(fs.readFileSync(target, "utf8"), "payload 😀");
+      routes["https://x/tool.gz"] = payload.subarray(0, -4);
+      await assert.rejects(api.downloadFile("https://x/tool.gz", target, { type: "gzip" }), {
+        code: "Z_BUF_ERROR",
+      });
+      assert.equal(fs.readFileSync(target, "utf8"), "payload 😀");
+      assert.deepEqual(fs.readdirSync(path.dirname(target)), ["tool"]);
+    });
+
     it("unpacks a gzip-tar into the destination directory", async () => {
       const payload = await tarball({ "tool/tool": "payload" });
       routes["https://x/tool.tar.gz"] = payload;
