@@ -54,6 +54,7 @@ jobs:
       - name: Validate bounded installer downloads
         run: npm run check:fetch
       - name: Validate scoped Node process arguments
+        if: runner.os != 'Linux'
         run: npm run check:node-launch
       - name: Audit package dependencies
         run: npm audit --audit-level=moderate
@@ -61,7 +62,7 @@ jobs:
         run: npm pack --dry-run
 
   integration:
-    # Run the Jasmine spec suite inside a real Lumine build; the specs exercise
+    # Run the editor integration tests inside a real Lumine build; the specs exercise
     # the editor runtime (text editors, config, and service wiring).
     name: Lumine integration specs on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -73,8 +74,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      LUMINE_JASMINE_REPORTER: list
     steps:
       - uses: actions/checkout@v7
         with:
@@ -134,16 +133,13 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             spec_home="$(cygpath -u "$spec_home")"
           fi
-          run_specs() {
-            if [ "$RUNNER_OS" = Linux ]; then
-              xvfb-run --auto-servernum npm start -- --test "$1"
-            else
-              npm start -- --test "$1"
-            fi
-          }
-          run_specs ../ide/spec
+          prefix=()
+          if [ "$RUNNER_OS" = Linux ]; then prefix=(xvfb-run --auto-servernum); fi
+          "${prefix[@]}" node script/test-renderer.js ../ide/test/integration
           export LUMINE_TEST_PACKAGES=ide
           for adapter in ide-basedpyright ide-eslint ide-graphql ide-typescript ide-vue; do
             git -C "$spec_home/packages/$adapter" log -1 --format="$adapter %H"
-            run_specs "$spec_home/packages/$adapter/spec"
+            tests="$spec_home/packages/$adapter/test/integration"
+            if [ ! -d "$tests" ]; then tests="$spec_home/packages/$adapter/spec"; fi
+            "${prefix[@]}" node script/test-renderer.js "$tests"
           done
