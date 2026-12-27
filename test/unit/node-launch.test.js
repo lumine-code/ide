@@ -135,6 +135,7 @@ test("ServerSession forwards IPC runtime arguments through fork options, never s
       return require("../../lib/diagnostics/prepare-diagnostics");
     if (name === "./documents/document-budget")
       return require("../../lib/documents/document-budget");
+    if (name === "./servers/server-spawn") return require("../../lib/servers/server-spawn");
     if (name === "./combined-signal") return require("../../lib/combined-signal");
     if (name === "./server-resolver") return require("../../lib/server-resolver");
     if (name === "./protocol/rpc-connection") return { ipc: () => ({}) };
@@ -175,4 +176,23 @@ test("ServerSession forwards IPC runtime arguments through fork options, never s
   assert.notEqual(captured.options.execArgv, launch.execArgv);
   assert.deepEqual(Array.from(captured.options.stdio), ["ignore", "pipe", "pipe", "ipc"]);
   assert.equal(captured.options.env.ELECTRON_RUN_AS_NODE, "1");
+});
+
+test("stdio and socket launches keep script arguments separate from IPC preload flags", () => {
+  const { spawnServer } = require("../../lib/servers/server-spawn");
+  const options = Object.freeze({ cwd: __dirname, windowsHide: true, shell: false });
+  const args = Object.freeze(["", "name with spaces", "--"]);
+  for (const transport of ["stdio", "socket"]) {
+    const launched = spawnServer(
+      { spawn: (command, args, options) => ({ command, args, options }) },
+      { command: process.execPath, args, transport, execArgv: preload },
+      options,
+    );
+    assert.equal(launched.command, process.execPath);
+    assert.deepEqual(launched.args, args);
+    assert.deepEqual(
+      launched.options,
+      transport === "socket" ? options : { ...options, stdio: ["pipe", "pipe", "pipe"] },
+    );
+  }
 });
