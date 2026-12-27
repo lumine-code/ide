@@ -118,6 +118,34 @@ describe("language-server adapter contract", () => {
     }
   });
 
+  it("shares version checks across nested overrides and supports older hosts and Node", (t) => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "lumine");
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, "lumine", original);
+      else delete globalThis.lumine;
+    });
+    const semver = require("semver");
+    const shared = { valid: t.mock.fn(semver.valid), validRange: t.mock.fn(semver.validRange) };
+    const validate = (version) =>
+      validateAdapter({
+        ...adapter(),
+        managedServer: {
+          source: "npm",
+          packages: ["example"],
+          module: "example.js",
+          npmOverrides: { "example@^0.5.0-alpha.6": { nested: version } },
+        },
+      });
+    for (const host of [undefined, {}, { semver: shared }]) {
+      if (host) globalThis.lumine = { packages: { getInstallationTools: () => host } };
+      else delete globalThis.lumine;
+      assert.doesNotThrow(() => validate("1.2.3"));
+      assert.throws(() => validate("^1.2.3"), /managedServer\.npmOverrides/);
+    }
+    assert.equal(shared.valid.mock.callCount(), 2);
+    assert.equal(shared.validRange.mock.callCount(), 2);
+  });
+
   it("rejects malformed managed installs before installation or path handling", () => {
     for (const managedServer of [
       null,
