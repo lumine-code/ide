@@ -181,6 +181,36 @@ describe("SemanticTokensProvider", () => {
     assert.deepEqual(data, [1, 2, 3, 4, 5, 6, 7]);
   });
 
+  it("applies a single delta without mutating its base or spreading a large insertion", () => {
+    provider = new SemanticTokensProvider(makeManager(null));
+    const source = Object.freeze([1, 2, 3, 4, 5]);
+    for (const edit of [
+      { start: 0, deleteCount: 2 },
+      { start: 1, deleteCount: 2, data: [7] },
+      { start: source.length, deleteCount: 0, data: [8, 9] },
+      { start: 2, deleteCount: 1, data: new Array(200000).fill(7) },
+    ]) {
+      const expected = source
+        .slice(0, edit.start)
+        .concat(edit.data ?? [], source.slice(edit.start + edit.deleteCount));
+      assert.deepEqual(provider.applyEdits(source, [edit]), expected);
+    }
+  });
+
+  it("decodes complete records only and keeps modifier arrays independent", () => {
+    provider = new SemanticTokensProvider(makeManager(null));
+    const tokens = provider.decode([0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 3, 1, 3, 0, 1], LEGEND);
+    assert.equal(tokens.length, 3);
+    assert.notEqual(tokens[0].modifiers, tokens[1].modifiers);
+    assert.deepEqual(tokens[2], {
+      row: 1,
+      column: 0,
+      length: 3,
+      type: "variable",
+      modifiers: ["declaration", "deprecated"],
+    });
+  });
+
   it("can choose range before requesting full tokens and forwards its abort signal", async () => {
     const session = makeSession();
     const reply = session.holdNextRequest();
