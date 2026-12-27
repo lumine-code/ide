@@ -59,6 +59,7 @@ global.lumine = {
   assert.equal(typeof beforeStep, "function");
   assert.equal(typeof afterStep, "function");
   const service = main.provideIde();
+  assert.equal(main.provideIde(), service);
   const adapter = {
     id: "startup-test", displayName: "Startup Test", grammarScopes: ["source.startup"],
     resolveServer: async () => null,
@@ -73,6 +74,7 @@ global.lumine = {
     return { dispose() {} };
   });
   assert.equal(delegates, 1);
+  assert.equal(require.cache[${JSON.stringify(require.resolve("../../lib/workspace-paths"))}], undefined);
   const projectDiagnostics = service.createProjectDiagnostics("startup-test", { setAllMessages() {} });
   projectDiagnostics.setAllMessages([]);
   projectDiagnostics.dispose();
@@ -80,6 +82,7 @@ global.lumine = {
   linterConnection.dispose();
   registered.dispose();
   await main.deactivate();
+  assert.throws(() => service.getSessions(), { name: "AbortError" });
   assert.throws(() => completion.triggerCharacters, { name: "AbortError" });
   for (const filename of ${JSON.stringify(["server-session", "session-controller", "workspace-edits", "workspace-documents", "diagnostic-scope-cache", "server-activity", "converters", "linter-messages", "language-ids", "capabilities", "server-resolver", "managed-servers", "installation-store", "installation-controller", "combined-signal", "file-operation-preparation", "workspace-file-operations-runtime", "language-server-manager-runtime", "completion-provider", "inline-completion-provider", "signature-provider", "documentation-code-block", "workspace-file-operations", "linter-bridge", "linter-bridge-runtime", "adapter-selection", "file-watchers", "provider-characters"].map((file) => require.resolve("../../lib/" + file)))}) {
     assert.equal(require.cache[filename], undefined, filename + " loaded before an IDE operation");
