@@ -7,6 +7,7 @@ const {
   makeSession: makeProviderSession,
 } = require("../../spec/helpers/refreshing-provider");
 const SemanticTokensProvider = require("../../lib/semantic-tokens-provider");
+const LanguageServerManager = require("../../lib/language-server-manager");
 
 const LEGEND = {
   tokenTypes: ["keyword", "variable", "string"],
@@ -372,13 +373,70 @@ describe("SemanticTokensProvider", () => {
     await assert.rejects(provider.semanticTokens(editor), { message: "ContentModified" });
   });
 
+  it("expires only the refreshing session's pending results and delta bases", async () => {
+    const other = await lumine.workspace.open(path.join(os.tmpdir(), "semantic-tokens-other.js"));
+    const first = makeSession(() => ({ data: [], resultId: "first" }));
+    const second = makeSession(() => ({ data: [], resultId: "second" }));
+    first.documents = new Map([["first", { editor }]]);
+    second.documents = new Map([["second", { editor: other }]]);
+    const manager = new LanguageServerManager();
+    mock.method(manager, "activeSessionForFeature", async (item) =>
+      item === editor ? first : second,
+    );
+    provider = new SemanticTokensProvider(manager);
+    try {
+      await Promise.all([provider.semanticTokens(editor), provider.semanticTokens(other)]);
+      const a = first.holdNextRequest();
+      const b = second.holdNextRequest();
+      const pendingA = provider.semanticTokens(editor);
+      const pendingB = provider.semanticTokens(other);
+      assert.equal((await a.sent).params.previousResultId, "first");
+      assert.equal((await b.sent).params.previousResultId, "second");
+
+      const invalidated = [];
+      provider.onDidInvalidate(({ editor }) => invalidated.push(editor));
+      manager.requestRefresh(first, "semanticTokens");
+      assert.deepEqual(invalidated, [editor]);
+      a.resolve({ edits: [], resultId: "stale" });
+      b.resolve({ edits: [], resultId: "retained" });
+      assert.equal(await pendingA, null);
+      assert.deepEqual(await pendingB, []);
+      await Promise.all([provider.semanticTokens(editor), provider.semanticTokens(other)]);
+      assert.equal(first.requests.at(-1).method, "textDocument/semanticTokens/full");
+      assert.equal(second.requests.at(-1).method, "textDocument/semanticTokens/full/delta");
+      assert.equal(second.requests.at(-1).params.previousResultId, "retained");
+    } finally {
+      await manager.deactivate();
+    }
+  });
+
+  it("invalidates all split views after a session loses its route", async () => {
+    const split = editor.copy();
+    const session = makeSession();
+    session.documents = new Map([["shared", { editor, editors: new Map([[editor], [split]]) }]]);
+    const manager = new LanguageServerManager();
+    provider = new SemanticTokensProvider(manager);
+    try {
+      const invalidated = [];
+      provider.onDidInvalidate(({ editor }) => invalidated.push(editor));
+      manager.requestRefresh(session, "semanticTokens");
+      assert.deepEqual(invalidated, [editor, split]);
+      session.documents.clear();
+      manager.requestRefresh(session, "semanticTokens");
+      assert.equal(invalidated.length, 2);
+    } finally {
+      split.destroy();
+      await manager.deactivate();
+    }
+  });
+
   it("does not father a delta from a result the server declared void", async () => {
     const session = makeSession(() => ({ data: [0, 0, 5, 0, 0], resultId: "r1" }));
     const manager = makeManager(session);
     provider = new SemanticTokensProvider(manager);
 
     await provider.semanticTokens(editor);
-    manager.requestRefresh({}, "semanticTokens");
+    manager.requestRefresh(session, "semanticTokens");
     await provider.semanticTokens(editor);
 
     assert.deepEqual(

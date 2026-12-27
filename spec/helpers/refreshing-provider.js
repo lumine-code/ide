@@ -9,6 +9,8 @@ function makeManager(session) {
       this.fragments.push(fragment);
     },
     allGrammarScopes: () => ["source.js"],
+    editorsForSession: () => lumine.workspace.getTextEditors(),
+    editorsForAdapter: () => lumine.workspace.getTextEditors(),
     uriForEditor(editor) {
       const file = editor.getPath?.();
       return file ? pathToUri(file) : null;
@@ -21,6 +23,7 @@ function makeManager(session) {
     requestRefresh: (target, kind) => emitter.emit("refresh", { session: target, kind }),
     changeSession: (target, state) => emitter.emit("session", { session: target, state }),
     changeCapabilities: (target) => emitter.emit("capabilities", { session: target }),
+    changeFeatures: (adapter) => emitter.emit("features", { adapter }),
   };
 }
 

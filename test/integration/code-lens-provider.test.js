@@ -278,6 +278,31 @@ describe("CodeLensProvider", () => {
     assert.equal(await oldLens.execute(), null);
   });
 
+  it("retires commands only for editors affected by a capability or feature change", async () => {
+    const session = makeSession((method) =>
+      method === "textDocument/codeLens" ? [lspLens(0, "Run")] : "executed",
+    );
+    const manager = makeManager(session);
+    const adapter = {};
+    manager.editorsForSession = (target) => (target === session ? [editor] : []);
+    manager.editorsForAdapter = (target) => (target === adapter ? [editor] : []);
+    provider = new CodeLensProvider(manager);
+    const [lens] = await provider.codeLenses(editor);
+    const invalidated = [];
+    provider.onDidInvalidate(({ editor }) => invalidated.push(editor));
+    manager.changeCapabilities({});
+    manager.changeFeatures({});
+    assert.deepEqual(invalidated, []);
+    assert.equal(await lens.execute(), "executed");
+    manager.changeFeatures(adapter);
+    assert.deepEqual(invalidated, [editor]);
+    assert.equal(await lens.execute(), null);
+    const [replacement] = await provider.codeLenses(editor);
+    manager.changeCapabilities(session);
+    assert.equal(await replacement.execute(), null);
+    assert.deepEqual(invalidated, [editor, editor]);
+  });
+
   it("retires rendered commands and pending resolutions when the provider is disposed", async () => {
     const session = makeSession(() => [lspLens(0, "Run"), lspLens(1, null)], {
       codeLensProvider: { resolveProvider: true },
