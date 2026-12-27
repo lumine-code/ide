@@ -3,6 +3,34 @@ const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 
 describe("IDE startup boundaries", () => {
+  it("initializes one requested provider before a complete, repeatable server handshake", async (t) => {
+    let main = (await lumine.packages.activatePackage("ide")).mainModule;
+    try {
+      const facade = main.provideCodeLens();
+      const changed = t.mock.fn();
+      const subscription = facade.onDidInvalidate(changed);
+      assert.equal(main.manager._controllerHost, undefined);
+      const lens = main.ensureProviders("codeLensProvider").codeLensProvider;
+      assert.ok(!main.symbolProvider && !main.completionProvider);
+      lens.invalidate();
+      assert.equal(changed.mock.callCount(), 1);
+      const capabilities = main.manager.buildClientCapabilities();
+      assert.equal(main.codeLensProvider, lens);
+      assert.ok(main.symbolProvider && main.completionProvider);
+      assert.deepEqual(main.manager.buildClientCapabilities(), capabilities);
+      lens.invalidate();
+      assert.equal(changed.mock.callCount(), 2);
+      subscription.dispose();
+      await lumine.packages.deactivatePackage("ide");
+      main = (await lumine.packages.activatePackage("ide")).mainModule;
+      assert.deepEqual(main.manager.buildClientCapabilities(), capabilities);
+      assert.notEqual(main.codeLensProvider, lens);
+      assert.throws(() => facade.codeLenses(), { name: "AbortError" });
+    } finally {
+      await lumine.packages.deactivatePackage("ide");
+    }
+  });
+
   it("registers managed adapters without loading session, edit or installation runtimes", () => {
     const script = `
 const assert = require("node:assert/strict");
