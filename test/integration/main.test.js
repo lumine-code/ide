@@ -731,6 +731,32 @@ describe("ide package", () => {
     }
   });
 
+  it("does not create progress on a retiring busy service while another client cleans up", () => {
+    const main = lumine.packages.getActivePackage("ide").mainModule;
+    const hub = new lumine.packages.serviceHub.constructor();
+    const earlier = makeBusySignal();
+    const latest = makeBusySignal();
+    let task;
+    let stale;
+    try {
+      hub.consume("busy-signal", "^1", (value) => ({
+        dispose() {
+          if (value !== latest) return;
+          task = main.manager.beginActivity(null, "handoff", { title: "Checking" });
+          stale = latest.providers.size;
+        },
+      }));
+      hub.consume("busy-signal", "^1", main.consumeBusySignal.bind(main));
+      hub.provide("busy-signal", "1.0.0", earlier);
+      hub.provide("busy-signal", "1.0.0", latest).dispose();
+      assert.equal(stale, 0);
+      assert.equal(earlier.entries().length, 1);
+    } finally {
+      task?.dispose();
+      hub.clear();
+    }
+  });
+
   it("takes only the transient half of busy-signal", () => {
     const main = lumine.packages.getActivePackage("ide").mainModule;
     const signal = makeBusySignal();

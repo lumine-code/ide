@@ -56,6 +56,53 @@ describe("Language server activity", () => {
     assert.equal(signal.entries()[0].title, "Test Server: Indexing (First file) — 50%");
   });
 
+  for (const stage of ["create", "add"]) {
+    it(`keeps work available for replay if progress ${stage} fails`, (t) => {
+      const failure = new Error("Cannot display progress");
+      const report = t.mock.fn();
+      const release = t.mock.fn();
+      activity.onError = report;
+      activity.setBusySignal({
+        create() {
+          if (stage === "create") throw failure;
+          return {
+            add() {
+              throw failure;
+            },
+            dispose: release,
+          };
+        },
+      });
+      const operation = activity.begin(session, "one", { title: "Work" });
+      assert.equal(report.mock.calls[0].arguments[1], failure);
+      assert.equal(release.mock.callCount(), stage === "create" ? 0 : 1);
+      activity.setBusySignal(signal);
+      assert.equal(signal.entries().length, 1);
+      operation.dispose();
+      assert.equal(signal.providers.size, 0);
+    });
+
+    it(`keeps the replacement reporter when the busy service changes during ${stage}`, (t) => {
+      const next = makeBusySignal();
+      const handle = {
+        add: t.mock.fn(() => activity.setBusySignal(next)),
+        dispose: t.mock.fn(),
+      };
+      activity.setBusySignal({
+        create() {
+          if (stage === "create") activity.setBusySignal(next);
+          return handle;
+        },
+      });
+      const operation = activity.begin(session, "one", { title: "Work" });
+      assert.equal(handle.dispose.mock.callCount(), 1);
+      assert.equal(handle.add.mock.callCount(), stage === "create" ? 0 : 1);
+      assert.equal(next.entries().length, 1);
+      operation.dispose();
+      assert.equal(next.providers.size, 0);
+    });
+  }
+
   it("replays through service replacement and does not resurrect finished tasks", () => {
     const task = activity.begin(session, "a", { title: "Indexing" });
     const replacement = makeBusySignal();
