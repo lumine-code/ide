@@ -2,9 +2,9 @@ const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { TextEditor } = require("lumine");
-const C = require("../../lib/converters");
-const Messages = require("../../lib/linter-messages");
-const runtime = require("../../lib/linter-bridge-runtime")({ C, Messages });
+const C = require("../../lib/protocol/converters");
+const Messages = require("../../lib/diagnostics/linter-messages");
+const runtime = require("../../lib/diagnostics/linter-bridge-runtime")({ C, Messages });
 
 describe("Cooperative diagnostic presentation", () => {
   let editor, manager, bridge, delegate, session, uri, entry, finishConversion, pending;

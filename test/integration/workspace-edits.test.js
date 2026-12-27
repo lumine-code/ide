@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const LanguageServerManager = require("../../lib/language-server-manager");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 
 describe("Workspace edit target lifetimes", () => {
   let manager, tempDir, editors, filePlan;

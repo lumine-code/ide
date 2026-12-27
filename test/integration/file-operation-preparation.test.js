@@ -6,7 +6,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const Manager = require("../../lib/language-server-manager");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
 
 describe("Staged file operation preparations", () => {

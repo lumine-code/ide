@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const Manager = require("../../lib/language-server-manager");
 const Session = require("../../lib/server-session");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
 
 describe("diagnostics and capabilities during session retirement", () => {

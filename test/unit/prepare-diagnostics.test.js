@@ -1,6 +1,6 @@
 const { describe, beforeEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const preparation = require("../../lib/prepare-diagnostics");
+const preparation = require("../../lib/diagnostics/prepare-diagnostics");
 
 describe("Cooperative diagnostic preparation", () => {
   let queued, ticks, options;

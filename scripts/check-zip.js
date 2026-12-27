@@ -4,7 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { pipeline } = require("node:stream/promises");
 const { ZipFile } = require("yazl");
-const extract = require("../lib/extract-zip");
+const extract = require("../lib/installation/extract-zip");
 
 (async () => {
   const base = fs.realpathSync.native(os.tmpdir());

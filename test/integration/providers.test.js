@@ -2,15 +2,15 @@ const { describe, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const path = require("path");
-const ContextHelpProvider = require("../../lib/context-help-provider");
-const SignatureProvider = require("../../lib/signature-provider");
+const ContextHelpProvider = require("../../lib/providers/context-help-provider");
+const SignatureProvider = require("../../lib/providers/signature-provider");
 
 const stubEditor = {
   getPath: () => path.join(specDirectory, "example.js"),
   getGrammar: () => ({ scopeName: "source.js", name: "JavaScript" }),
 };
 
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 
 const managerWith = (...args) => {
   const sessions = args.filter(Boolean);

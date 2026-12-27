@@ -13,8 +13,8 @@ describe("IDE registration service constructor ownership", () => {
     const packagePath = lumine.packages.resolvePackagePath("ide");
     if (lumine.packages.isPackageLoaded("ide")) await lumine.packages.unloadPackage("ide");
     const firstRequire = createRequire(path.join(packagePath, "package.json"));
-    const FileOperations = firstRequire("./lib/workspace-file-operations");
-    const Bridge = firstRequire("./lib/linter-bridge");
+    const FileOperations = firstRequire("./lib/workspace/workspace-file-operations");
+    const Bridge = firstRequire("./lib/diagnostics/linter-bridge");
     const first = await lumine.packages.activatePackage("ide");
     let main = first.mainModule;
     let beforeStep, afterStep;
@@ -48,9 +48,9 @@ describe("IDE registration service constructor ownership", () => {
     const currentLinterEdge = main.consumeLinterRegistry(() => ({ dispose() {} }));
     assert.equal(
       main.manager.fileOperations.constructor,
-      currentRequire("./lib/workspace-file-operations"),
+      currentRequire("./lib/workspace/workspace-file-operations"),
     );
-    assert.equal(main.linterBridge.constructor, currentRequire("./lib/linter-bridge"));
+    assert.equal(main.linterBridge.constructor, currentRequire("./lib/diagnostics/linter-bridge"));
     assert.notEqual(main.manager.fileOperations.constructor, FileOperations);
     assert.notEqual(main.linterBridge.constructor, Bridge);
     currentLinterEdge.dispose();
@@ -61,13 +61,13 @@ describe("IDE registration service constructor ownership", () => {
     const packagePath = lumine.packages.resolvePackagePath("ide");
     if (lumine.packages.isPackageLoaded("ide")) await lumine.packages.unloadPackage("ide");
     const firstRequire = createRequire(path.join(packagePath, "package.json"));
-    const watcherFaults = firstRequire("./lib/file-watchers").fileWatcherFaults;
-    const characters = firstRequire("./lib/provider-characters");
+    const watcherFaults = firstRequire("./lib/workspace/file-watchers").fileWatcherFaults;
+    const characters = firstRequire("./lib/providers/provider-characters");
     const contract = firstRequire("./lib/adapter-contract");
     const selectionFaults = firstRequire("./lib/adapter-selection").selectionFaults;
     assert.equal(watcherFaults, contract.fileWatcherFaults);
     assert.equal(selectionFaults, contract.selectionFaults);
-    assert.equal(characters, firstRequire("./lib/provider-facades").providerCharacters);
+    assert.equal(characters, firstRequire("./lib/providers/provider-facades").providerCharacters);
     const first = await lumine.packages.activatePackage("ide");
     const ide = first.mainModule.provideIde();
     const adapter = {
@@ -87,7 +87,7 @@ describe("IDE registration service constructor ownership", () => {
     const currentRequire = createRequire(path.join(current.path, "package.json"));
     const currentContract = currentRequire("./lib/adapter-contract");
     assert.equal(
-      currentRequire("./lib/file-watchers").fileWatcherFaults,
+      currentRequire("./lib/workspace/file-watchers").fileWatcherFaults,
       currentContract.fileWatcherFaults,
     );
     assert.equal(
@@ -95,11 +95,11 @@ describe("IDE registration service constructor ownership", () => {
       currentContract.selectionFaults,
     );
     assert.equal(
-      currentRequire("./lib/provider-characters"),
-      currentRequire("./lib/provider-facades").providerCharacters,
+      currentRequire("./lib/providers/provider-characters"),
+      currentRequire("./lib/providers/provider-facades").providerCharacters,
     );
     assert.notEqual(currentContract.fileWatcherFaults, watcherFaults);
     assert.notEqual(currentContract.selectionFaults, selectionFaults);
-    assert.notEqual(currentRequire("./lib/provider-characters"), characters);
+    assert.notEqual(currentRequire("./lib/providers/provider-characters"), characters);
   });
 });

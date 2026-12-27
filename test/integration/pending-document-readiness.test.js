@@ -4,10 +4,10 @@ const path = require("path");
 const { Point } = require("lumine");
 const Manager = require("../../lib/language-server-manager");
 const ServerSession = require("../../lib/server-session");
-const C = require("../../lib/converters");
-const ContextHelpProvider = require("../../lib/context-help-provider");
-const ReferencesProvider = require("../../lib/references-provider");
-const requestForDocument = require("../../lib/document-request");
+const C = require("../../lib/protocol/converters");
+const ContextHelpProvider = require("../../lib/providers/context-help-provider");
+const ReferencesProvider = require("../../lib/providers/references-provider");
+const requestForDocument = require("../../lib/documents/document-request");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
 
 describe("Pending editor document readiness", () => {

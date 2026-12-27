@@ -60,7 +60,7 @@ describe("ide linter registry lifecycle", () => {
   beforeEach(async () => {
     await lumine.packages.activatePackage("ide");
     main = lumine.packages.getActivePackage("ide").mainModule;
-    converters = require("../../lib/converters");
+    converters = require("../../lib/protocol/converters");
     registrations = new CompositeDisposable();
     sessions = new Map();
   });
@@ -380,7 +380,10 @@ describe("ide linter registry lifecycle", () => {
       "featureEnabledForPath",
       () => new Promise((resolve) => completions.push(resolve)),
     );
-    const convert = mock.method(require("../../lib/linter-messages"), "toLinterMessages");
+    const convert = mock.method(
+      require("../../lib/diagnostics/linter-messages"),
+      "toLinterMessages",
+    );
     publish(adapter, null, undefined, 90000);
     publish(adapter, "latest", undefined, 1400);
     completions[0](true);

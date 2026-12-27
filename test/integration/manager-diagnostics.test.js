@@ -1,7 +1,7 @@
 const { describe, it, beforeEach, afterEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const LanguageServerManager = require("../../lib/language-server-manager");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 
 describe("LanguageServerManager diagnostics", () => {
   let manager;

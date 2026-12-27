@@ -15,7 +15,7 @@ describe("language-server color dialogs in editor windows", () => {
     await lumine.workspace.discardEditorWindows();
   });
   it("keeps color choices in independent hosts while preserving their captured editor", async () => {
-    const DocumentFeatures = require("../../lib/document-features");
+    const DocumentFeatures = require("../../lib/documents/document-features");
     const { Disposable } = require("lumine");
     features = new DocumentFeatures({
       onDidChangeSession: () => new Disposable(),

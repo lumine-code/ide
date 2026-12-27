@@ -6,7 +6,7 @@ const {
   sectionValue,
   workspaceConfiguration,
 } = require("../../lib/workspace-configuration");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 const path = require("path");
 
 describe("adapter workspace configuration", () => {

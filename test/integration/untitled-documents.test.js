@@ -5,10 +5,10 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const LanguageServerManager = require("../../lib/language-server-manager");
-const RefactorProvider = require("../../lib/refactor-provider");
-const SymbolProvider = require("../../lib/symbol-provider");
-const ReferencesProvider = require("../../lib/references-provider");
-const C = require("../../lib/converters");
+const RefactorProvider = require("../../lib/providers/refactor-provider");
+const SymbolProvider = require("../../lib/providers/symbol-provider");
+const ReferencesProvider = require("../../lib/providers/references-provider");
+const C = require("../../lib/protocol/converters");
 
 const FIXTURE = path.join(specDirectory, "fixtures", "fake-server.js");
 const until = (condition) =>

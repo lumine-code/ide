@@ -1,7 +1,7 @@
 const { describe, beforeEach, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const requestForDocument = require("../../lib/document-request");
+const requestForDocument = require("../../lib/documents/document-request");
 
 describe("synchronized document requests", () => {
   let manager, session, document, editor, active, source, filePath;

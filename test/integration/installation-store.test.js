@@ -7,7 +7,7 @@ const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { setTimeout: delay } = require("node:timers/promises");
-const InstallationStore = require("../../lib/installation-store");
+const InstallationStore = require("../../lib/installation/installation-store");
 
 describe("InstallationStore", () => {
   let scratch, storageRoot, store, leases, children;
@@ -35,7 +35,7 @@ describe("InstallationStore", () => {
     return lease;
   };
   const childOwner = (body, { retirementFailures = 0 } = {}) => {
-    const modulePath = require.resolve("../../lib/installation-store");
+    const modulePath = require.resolve("../../lib/installation/installation-store");
     const source = `
       const fs = require('node:fs');
       const path = require('node:path');

@@ -4,8 +4,8 @@ const { PassThrough } = require("stream");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const RpcConnection = require("../../lib/rpc-connection");
-const FileCancellationSender = require("../../lib/file-cancellation-sender");
+const RpcConnection = require("../../lib/protocol/rpc-connection");
+const FileCancellationSender = require("../../lib/protocol/file-cancellation-sender");
 
 function frame(message) {
   const body = Buffer.from(JSON.stringify(message));

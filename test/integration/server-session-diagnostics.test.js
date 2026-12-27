@@ -2,8 +2,8 @@ const { it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
-const C = require("../../lib/converters");
-const { DOCUMENT_LIMIT } = require("../../lib/diagnostic-budget");
+const C = require("../../lib/protocol/converters");
+const { DOCUMENT_LIMIT } = require("../../lib/diagnostics/diagnostic-budget");
 const { useServerFixture, receivedMessages } = require("../../spec/helpers/server-fixture");
 
 const fixture = useServerFixture();

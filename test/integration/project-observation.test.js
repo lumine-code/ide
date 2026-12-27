@@ -5,7 +5,7 @@ const { setImmediate } = require("node:timers/promises");
 const path = require("path");
 const LanguageServerManager = require("../../lib/language-server-manager");
 const ServerSession = require("../../lib/server-session");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 
 describe("project observation before language server scans", () => {
   let manager, adapter, roots, directories, watches, start, restart, restarting, notify;

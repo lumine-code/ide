@@ -32,6 +32,36 @@ describe("IDE startup boundaries", () => {
   });
 
   it("registers managed adapters without loading session, edit or installation runtimes", () => {
+    const deferredModules = [
+      require.resolve("../../lib/server-session"),
+      require.resolve("../../lib/session/session-controller"),
+      require.resolve("../../lib/workspace/workspace-edits"),
+      require.resolve("../../lib/documents/workspace-documents"),
+      require.resolve("../../lib/diagnostics/diagnostic-scope-cache"),
+      require.resolve("../../lib/servers/server-activity"),
+      require.resolve("../../lib/protocol/converters"),
+      require.resolve("../../lib/diagnostics/linter-messages"),
+      require.resolve("../../lib/language-ids"),
+      require.resolve("../../lib/protocol/capabilities"),
+      require.resolve("../../lib/server-resolver"),
+      require.resolve("../../lib/managed-servers"),
+      require.resolve("../../lib/installation/installation-store"),
+      require.resolve("../../lib/installation/installation-controller"),
+      require.resolve("../../lib/combined-signal"),
+      require.resolve("../../lib/workspace/file-operation-preparation"),
+      require.resolve("../../lib/workspace/workspace-file-operations-runtime"),
+      require.resolve("../../lib/language-server-manager-runtime"),
+      require.resolve("../../lib/completion-provider"),
+      require.resolve("../../lib/providers/inline-completion-provider"),
+      require.resolve("../../lib/providers/signature-provider"),
+      require.resolve("../../lib/documentation-code-block"),
+      require.resolve("../../lib/workspace/workspace-file-operations"),
+      require.resolve("../../lib/diagnostics/linter-bridge"),
+      require.resolve("../../lib/diagnostics/linter-bridge-runtime"),
+      require.resolve("../../lib/adapter-selection"),
+      require.resolve("../../lib/workspace/file-watchers"),
+      require.resolve("../../lib/providers/provider-characters"),
+    ];
     const script = `
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -102,7 +132,7 @@ global.lumine = {
     return { dispose() {} };
   });
   assert.equal(delegates, 1);
-  assert.equal(require.cache[${JSON.stringify(require.resolve("../../lib/workspace-paths"))}], undefined);
+  assert.equal(require.cache[${JSON.stringify(require.resolve("../../lib/workspace/workspace-paths"))}], undefined);
   const projectDiagnostics = service.createProjectDiagnostics("startup-test", { setAllMessages() {} });
   projectDiagnostics.setAllMessages([]);
   projectDiagnostics.dispose();
@@ -112,7 +142,7 @@ global.lumine = {
   await main.deactivate();
   assert.throws(() => service.getSessions(), { name: "AbortError" });
   assert.throws(() => completion.triggerCharacters, { name: "AbortError" });
-  for (const filename of ${JSON.stringify(["server-session", "session-controller", "workspace-edits", "workspace-documents", "diagnostic-scope-cache", "server-activity", "converters", "linter-messages", "language-ids", "capabilities", "server-resolver", "managed-servers", "installation-store", "installation-controller", "combined-signal", "file-operation-preparation", "workspace-file-operations-runtime", "language-server-manager-runtime", "completion-provider", "inline-completion-provider", "signature-provider", "documentation-code-block", "workspace-file-operations", "linter-bridge", "linter-bridge-runtime", "adapter-selection", "file-watchers", "provider-characters"].map((file) => require.resolve("../../lib/" + file)))}) {
+  for (const filename of ${JSON.stringify(deferredModules)}) {
     assert.equal(require.cache[filename], undefined, filename + " loaded before an IDE operation");
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

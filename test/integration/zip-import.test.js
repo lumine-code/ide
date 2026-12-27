@@ -11,8 +11,8 @@ describe("ZIP decoder native import boundary", () => {
   let root, runtime, extract;
   beforeEach(async () => {
     await lumine.packages.activatePackage("ide");
-    runtime = require("../../lib/zip-runtime");
-    extract = require("../../lib/extract-zip");
+    runtime = require("../../lib/installation/zip-runtime");
+    extract = require("../../lib/installation/extract-zip");
     root = fs.mkdtempSync(path.join(os.tmpdir(), "ide-zip-import-"));
   });
   afterEach(async () => {

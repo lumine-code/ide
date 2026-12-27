@@ -3,11 +3,11 @@ const assert = require("node:assert/strict");
 const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const path = require("path");
 const { Range, TextBuffer } = require("lumine");
-const CodeFormatProvider = require("../../lib/code-format-provider");
-const ReferencesProvider = require("../../lib/references-provider");
-const RefactorProvider = require("../../lib/refactor-provider");
-const IntentionsProvider = require("../../lib/intentions-provider");
-const WorkspaceEdits = require("../../lib/workspace-edits");
+const CodeFormatProvider = require("../../lib/providers/code-format-provider");
+const ReferencesProvider = require("../../lib/providers/references-provider");
+const RefactorProvider = require("../../lib/providers/refactor-provider");
+const IntentionsProvider = require("../../lib/providers/intentions-provider");
+const WorkspaceEdits = require("../../lib/workspace/workspace-edits");
 
 const filePath = path.join(specDirectory, "example.js");
 const fileUri = require("url").pathToFileURL(filePath).href;
@@ -25,7 +25,7 @@ const stubEditor = (lines = ["const value = 1;"]) => ({
   }),
 });
 
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 
 const managerWith = (...args) => {
   const extras = args.length && !isSessionLike(args[args.length - 1]) ? args.pop() : {};

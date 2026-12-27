@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const clone = require("../../lib/clone-diagnostic");
+const clone = require("../../lib/diagnostics/clone-diagnostic");
 
 describe("Diagnostic snapshots", () => {
   it("copies protocol values, sparse arrays and optional fields without losing primitive distinctions", () => {

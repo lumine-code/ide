@@ -1,7 +1,7 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const SessionDocuments = require("../../lib/session-documents");
-const C = require("../../lib/converters");
+const SessionDocuments = require("../../lib/session/session-documents");
+const C = require("../../lib/protocol/converters");
 const { Range, TextBuffer } = require("lumine");
 const ServerSession = require("../../lib/server-session");
 const LanguageServerManager = require("../../lib/language-server-manager");
@@ -453,7 +453,9 @@ describe("session document ownership", () => {
     manager.uriForEditor.mock.mockImplementation((source) =>
       source === alias ? aliasUri : originalUri,
     );
-    const old = Array(require("../../lib/prepare-diagnostics").ASYNC_THRESHOLD).fill(finding);
+    const old = Array(require("../../lib/diagnostics/prepare-diagnostics").ASYNC_THRESHOLD).fill(
+      finding,
+    );
     const workspace = { ...finding, message: "workspace" };
     const fresh = { ...finding, message: "replacement" };
     try {

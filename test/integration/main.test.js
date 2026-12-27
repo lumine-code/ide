@@ -74,7 +74,7 @@ describe("ide package", () => {
     let finish;
     const pack = lumine.packages.getActivePackage("ide");
     const CustomServers = createRequire(path.join(pack.path, "package.json"))(
-      "./lib/custom-servers",
+      "./lib/servers/custom-servers",
     );
     mock.method(
       CustomServers.prototype,
@@ -955,7 +955,7 @@ describe("ide package", () => {
 
   it("aggregates cell diagnostics per notebook and evicts cell by cell", () => {
     const main = lumine.packages.getActivePackage("ide").mainModule;
-    const C = require("../../lib/converters");
+    const C = require("../../lib/protocol/converters");
     const delegate = {
       batches: [],
       setMessages(filePath, messages) {
@@ -1040,7 +1040,7 @@ describe("ide package", () => {
 
   it("keeps a replacement session's truncated cell report when an older session is cleared", () => {
     const main = lumine.packages.getActivePackage("ide").mainModule;
-    const C = require("../../lib/converters");
+    const C = require("../../lib/protocol/converters");
     const notebookPath = require("path").resolve("proj", "replacement.ipynb");
     const uri = C.cellUri(notebookPath, "cell");
     const editor = { getRootScopeDescriptor: () => null };

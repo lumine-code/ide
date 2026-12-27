@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { mergeHoverValues, splitSections } = require("../../lib/hover-merge");
+const { mergeHoverValues, splitSections } = require("../../lib/providers/hover-merge");
 
 describe("hover merging", () => {
   it("splits fenced blocks and prose into sections", () => {

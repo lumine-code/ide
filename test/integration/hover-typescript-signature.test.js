@@ -17,7 +17,7 @@ describe("TypeScript display signatures in IDE hover", () => {
     renderDocumentationCodeBlock({ text, language: "typescript", scopeName: "source.ts" });
 
   it("renders the TypeScript server's JavaScript hover with actual TypeScript scopes", async () => {
-    const ContextHelpProvider = require("../../lib/context-help-provider");
+    const ContextHelpProvider = require("../../lib/providers/context-help-provider");
     const value = `\`\`\`typescript\n${source}\n\`\`\`\n\nReturns matching elements.`;
     const provider = new ContextHelpProvider({
       addCapabilityFragment() {},

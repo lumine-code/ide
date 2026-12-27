@@ -1,8 +1,8 @@
 const { describe, beforeEach, it, mock, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const Session = require("../../lib/server-session");
-const C = require("../../lib/converters");
-const { DOCUMENT_LIMIT } = require("../../lib/diagnostic-budget");
+const C = require("../../lib/protocol/converters");
+const { DOCUMENT_LIMIT } = require("../../lib/diagnostics/diagnostic-budget");
 
 describe("Diagnostic report publication", () => {
   const uri = "file:///diagnostic-publication.txt";

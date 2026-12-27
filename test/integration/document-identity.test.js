@@ -2,9 +2,9 @@ const { describe, it, beforeEach, mock, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
-const DocumentMap = require("../../lib/document-map");
+const DocumentMap = require("../../lib/documents/document-map");
 const ServerSession = require("../../lib/server-session");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 
 describe("server document file identities", () => {
   const lower = C.pathToUri(path.resolve("document-identities", "source.ts"));

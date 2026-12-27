@@ -1,7 +1,7 @@
 const { describe, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
-const DiagnosticScopeCache = require("../../lib/diagnostic-scope-cache");
+const DiagnosticScopeCache = require("../../lib/diagnostics/diagnostic-scope-cache");
 
 describe("closed-file diagnostic scopes", () => {
   let cache;

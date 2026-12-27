@@ -2,8 +2,8 @@ const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
 const { CompositeDisposable, Emitter, TextBuffer } = require("lumine");
-const ProjectDiagnostics = require("../../lib/project-diagnostics");
-const C = require("../../lib/converters");
+const ProjectDiagnostics = require("../../lib/diagnostics/project-diagnostics");
+const C = require("../../lib/protocol/converters");
 
 describe("manual project diagnostics", () => {
   let manager,

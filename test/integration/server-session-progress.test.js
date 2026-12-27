@@ -1,7 +1,7 @@
 const { it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 const createBusySignal = require("../../spec/helpers/busy-signal");
 const { useServerFixture, receivedMessages } = require("../../spec/helpers/server-fixture");
 

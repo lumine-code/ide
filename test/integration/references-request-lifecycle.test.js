@@ -2,9 +2,9 @@ const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const { Emitter, Point } = require("lumine");
-const ReferencesProvider = require("../../lib/references-provider");
-const Projections = require("../../lib/document-projections");
-const RpcConnection = require("../../lib/rpc-connection");
+const ReferencesProvider = require("../../lib/providers/references-provider");
+const Projections = require("../../lib/documents/document-projections");
+const RpcConnection = require("../../lib/protocol/rpc-connection");
 const { PassThrough } = require("stream");
 
 describe("References request lifecycle", () => {

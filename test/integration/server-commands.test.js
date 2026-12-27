@@ -1,7 +1,7 @@
 const { describe, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const ServerSession = require("../../lib/server-session");
-const IntentionsProvider = require("../../lib/intentions-provider");
+const IntentionsProvider = require("../../lib/providers/intentions-provider");
 
 describe("language-server command capabilities", () => {
   it("combines static and independently registered command sets and honours removal", () => {

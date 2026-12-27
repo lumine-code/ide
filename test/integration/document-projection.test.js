@@ -5,12 +5,12 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { Range } = require("lumine");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 const ServerSession = require("../../lib/server-session");
 const Manager = require("../../lib/language-server-manager");
-const Projections = require("../../lib/document-projections");
+const Projections = require("../../lib/documents/document-projections");
 const CompletionProvider = require("../../lib/completion-provider");
-const CodeFormatProvider = require("../../lib/code-format-provider");
+const CodeFormatProvider = require("../../lib/providers/code-format-provider");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
 
 describe("AST document projections", () => {

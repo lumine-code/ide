@@ -1,7 +1,7 @@
 const { it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const { relativePath } = require("../../lib/workspace-paths");
+const { relativePath } = require("../../lib/workspace/workspace-paths");
 
 it("distinguishes a root and a two-dot child from a sibling with the same prefix", () => {
   const parent = path.resolve("workspace");

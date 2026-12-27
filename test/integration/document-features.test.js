@@ -1,9 +1,9 @@
 const { mock, describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const DocumentFeatures = require("../../lib/document-features");
-const ProviderFacades = require("../../lib/provider-facades");
-const C = require("../../lib/converters");
+const DocumentFeatures = require("../../lib/documents/document-features");
+const ProviderFacades = require("../../lib/providers/provider-facades");
+const C = require("../../lib/protocol/converters");
 const { Emitter } = require("lumine");
 
 const lspRange = (row, start, end) => ({

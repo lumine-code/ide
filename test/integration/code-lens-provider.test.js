@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const os = require("os");
 const { makeManager, makeSession } = require("../../spec/helpers/refreshing-provider");
-const CodeLensProvider = require("../../lib/code-lens-provider");
+const CodeLensProvider = require("../../lib/providers/code-lens-provider");
 
 const lspLens = (row, title, extra = {}) => ({
   range: { start: { line: row, character: 0 }, end: { line: row, character: 1 } },

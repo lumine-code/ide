@@ -4,10 +4,10 @@ const { isDeepStrictEqual } = require("node:util");
 const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const path = require("path");
 const ServerSession = require("../../lib/server-session");
-const SymbolProvider = require("../../lib/symbol-provider");
-const CodeFormatProvider = require("../../lib/code-format-provider");
-const ContextHelpProvider = require("../../lib/context-help-provider");
-const C = require("../../lib/converters");
+const SymbolProvider = require("../../lib/providers/symbol-provider");
+const CodeFormatProvider = require("../../lib/providers/code-format-provider");
+const ContextHelpProvider = require("../../lib/providers/context-help-provider");
+const C = require("../../lib/protocol/converters");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
 const {
   FEATURES,
@@ -57,10 +57,10 @@ const managerWith = (...sessions) => ({
   onDidChangeNotebook: () => ({ dispose() {} }),
   uriForEditor: (editor) => {
     const editorPath = editor.getPath?.();
-    return editorPath ? require("../../lib/converters").pathToUri(editorPath) : null;
+    return editorPath ? require("../../lib/protocol/converters").pathToUri(editorPath) : null;
   },
   resolveUri: (uri) => {
-    const resolvedPath = require("../../lib/converters").uriToPath(uri);
+    const resolvedPath = require("../../lib/protocol/converters").uriToPath(uri);
     return resolvedPath ? { kind: "file", path: resolvedPath } : null;
   },
   allGrammarScopes: () => ["source.js"],

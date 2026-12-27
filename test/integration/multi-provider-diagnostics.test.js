@@ -6,11 +6,11 @@ const os = require("node:os");
 const path = require("node:path");
 const { Range } = require("lumine");
 const { Point } = require("lumine");
-const ContextHelpProvider = require("../../lib/context-help-provider");
+const ContextHelpProvider = require("../../lib/providers/context-help-provider");
 const CompletionProvider = require("../../lib/completion-provider");
 const Manager = require("../../lib/language-server-manager");
 const Session = require("../../lib/server-session");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 
 const diagnostic = (code) => ({
   code,

@@ -5,7 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const LanguageServerManager = require("../../lib/language-server-manager");
-const CustomServers = require("../../lib/custom-servers");
+const CustomServers = require("../../lib/servers/custom-servers");
 const { workspaceConfiguration } = require("../../lib/workspace-configuration");
 
 describe("CustomServers", () => {

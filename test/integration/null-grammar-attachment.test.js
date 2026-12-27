@@ -1,7 +1,7 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const LanguageServerManager = require("../../lib/language-server-manager");
-const SessionDocuments = require("../../lib/session-documents");
+const SessionDocuments = require("../../lib/session/session-documents");
 
 describe("language server attachment across None", () => {
   let editor, manager, documents, session, adapter, grammar;

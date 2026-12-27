@@ -97,7 +97,7 @@ test("execArgv is an IPC-only fork option and cannot be silently ignored", async
 });
 
 test("one runtime provider delegates to the public core API on each call", () => {
-  const filename = require.resolve("../../lib/node-process-arguments");
+  const filename = require.resolve("../../lib/servers/node-process-arguments");
   let calls = 0;
   const module = { exports: {} };
   new vm.Script(fs.readFileSync(filename, "utf8"), { filename }).runInNewContext({
@@ -129,12 +129,15 @@ test("ServerSession forwards IPC runtime arguments through fork options, never s
   const requireModule = (name) => {
     if (name === "lumine") return {};
     if (name === "crypto") return require("node:crypto");
-    if (name === "./diagnostic-budget") return require("../../lib/diagnostic-budget");
-    if (name === "./prepare-diagnostics") return require("../../lib/prepare-diagnostics");
-    if (name === "./document-budget") return require("../../lib/document-budget");
+    if (name === "./diagnostics/diagnostic-budget")
+      return require("../../lib/diagnostics/diagnostic-budget");
+    if (name === "./diagnostics/prepare-diagnostics")
+      return require("../../lib/diagnostics/prepare-diagnostics");
+    if (name === "./documents/document-budget")
+      return require("../../lib/documents/document-budget");
     if (name === "./combined-signal") return require("../../lib/combined-signal");
     if (name === "./server-resolver") return require("../../lib/server-resolver");
-    if (name === "./rpc-connection") return { ipc: () => ({}) };
+    if (name === "./protocol/rpc-connection") return { ipc: () => ({}) };
     if (name === "child_process")
       return {
         fork(command, args, options) {

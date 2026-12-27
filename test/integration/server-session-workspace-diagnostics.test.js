@@ -4,8 +4,8 @@ const { isDeepStrictEqual } = require("node:util");
 const path = require("node:path");
 const fs = require("node:fs");
 const ServerSession = require("../../lib/server-session");
-const C = require("../../lib/converters");
-const { DOCUMENT_LIMIT, WORKSPACE_LIMIT } = require("../../lib/diagnostic-budget");
+const C = require("../../lib/protocol/converters");
+const { DOCUMENT_LIMIT, WORKSPACE_LIMIT } = require("../../lib/diagnostics/diagnostic-budget");
 const { useServerFixture, receivedMessages } = require("../../spec/helpers/server-fixture");
 
 const fixture = useServerFixture();

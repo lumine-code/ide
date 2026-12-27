@@ -1,6 +1,6 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const ContextHelpProvider = require("../../lib/context-help-provider");
+const ContextHelpProvider = require("../../lib/providers/context-help-provider");
 
 describe("IDE context-help rendering through the tooltip", () => {
   let editor, registration, documentationPackage;

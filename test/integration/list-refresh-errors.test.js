@@ -22,7 +22,9 @@ describe("IDE list refresh error ownership", () => {
       });
       await list.setQuery("al");
       const View = require(
-        kind === "sessions" ? "../../lib/session-menu-view" : "../../lib/managed-servers-view",
+        kind === "sessions"
+          ? "../../lib/views/session-menu-view"
+          : "../../lib/views/managed-servers-view",
       );
       const view =
         kind === "sessions"

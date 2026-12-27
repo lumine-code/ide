@@ -4,7 +4,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { verifyFile } = require("../../lib/file-transfer");
+const { verifyFile } = require("../../lib/installation/file-transfer");
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "ide-transfer-"));

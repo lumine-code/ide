@@ -2,8 +2,8 @@ const { describe, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
-const C = require("../../lib/converters");
-const SymbolProvider = require("../../lib/symbol-provider");
+const C = require("../../lib/protocol/converters");
+const SymbolProvider = require("../../lib/providers/symbol-provider");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
 const { useServerFixture, receivedMessages } = require("../../spec/helpers/server-fixture");
 

@@ -5,7 +5,7 @@ const {
   notebookSyncMatches,
   selectorLanguages,
   diffCellOrder,
-} = require("../../lib/notebook-sync");
+} = require("../../lib/notebooks/notebook-sync");
 const { RUFF_SYNC, BASEDPYRIGHT_SYNC } = require("../../spec/helpers/notebook-selectors");
 
 describe("notebook sync selectors", () => {

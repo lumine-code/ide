@@ -2,8 +2,8 @@ const { describe, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 const crypto = require("node:crypto");
-const download = require("../../lib/github-release-asset");
-const ServerReleaseSources = require("../../lib/server-release-sources");
+const download = require("../../lib/installation/github-release-asset");
+const ServerReleaseSources = require("../../lib/installation/server-release-sources");
 
 describe("Exact GitHub release asset transfer", () => {
   const bytes = Buffer.from("full official archive fixture");

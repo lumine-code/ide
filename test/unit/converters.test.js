@@ -1,7 +1,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 
 describe("ide converters", () => {
   it("round trips file paths through encoded file URIs", () => {

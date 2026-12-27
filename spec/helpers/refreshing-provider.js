@@ -1,5 +1,5 @@
 const { Emitter } = require("lumine");
-const { pathToUri } = require("../../lib/converters");
+const { pathToUri } = require("../../lib/protocol/converters");
 
 function makeManager(session) {
   const emitter = new Emitter();

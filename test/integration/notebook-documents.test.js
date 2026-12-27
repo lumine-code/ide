@@ -5,10 +5,10 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const LanguageServerManager = require("../../lib/language-server-manager");
-const NotebookDocuments = require("../../lib/notebook-documents");
+const NotebookDocuments = require("../../lib/notebooks/notebook-documents");
 const ServerSession = require("../../lib/server-session");
 const { RUFF_SYNC, BASEDPYRIGHT_SYNC } = require("../../spec/helpers/notebook-selectors");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 
 const FIXTURE = path.join(specDirectory, "fixtures", "fake-server.js");
 

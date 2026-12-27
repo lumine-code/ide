@@ -3,11 +3,11 @@ const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
 const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const path = require("path");
-const SymbolProvider = require("../../lib/symbol-provider");
+const SymbolProvider = require("../../lib/providers/symbol-provider");
 const LanguageServerManager = require("../../lib/language-server-manager");
 const ServerSession = require("../../lib/server-session");
-const C = require("../../lib/converters");
-const { StaleProjectionError } = require("../../lib/document-projections");
+const C = require("../../lib/protocol/converters");
+const { StaleProjectionError } = require("../../lib/documents/document-projections");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
 
 const root = path.resolve(specDirectory, "workspace");
@@ -689,7 +689,7 @@ describe("symbol services", () => {
   });
 
   it("rejects invalid compact packet offsets and parent references", () => {
-    const { DocumentSymbolChunks } = require("../../lib/document-symbol-chunks");
+    const { DocumentSymbolChunks } = require("../../lib/documents/document-symbol-chunks");
     for (const packet of [
       { version: 2, offset: 0, symbols: [["bad", 6, [0, 0, 1, 0], [0, 0, 0, 1], -1]] },
       { version: 1, offset: 1, symbols: [["bad", 6, [0, 0, 1, 0], [0, 0, 0, 1], -1]] },

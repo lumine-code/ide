@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const os = require("os");
 const { makeManager, makeSession } = require("../../spec/helpers/refreshing-provider");
-const InlayHintsProvider = require("../../lib/inlay-hints-provider");
+const InlayHintsProvider = require("../../lib/providers/inlay-hints-provider");
 
 const lspHint = (row, character, label, extra = {}) => ({
   position: { line: row, character },

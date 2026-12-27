@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const LanguageServerManager = require("../../lib/language-server-manager");
 const ServerSession = require("../../lib/server-session");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 const { publishSession } = require("../../spec/helpers/session-fixtures");
 const useClock = require("../../spec/helpers/use-clock");
 

@@ -1,9 +1,9 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
-const WorkspaceDocuments = require("../../lib/workspace-documents");
-const WorkspaceFileOperations = require("../../lib/workspace-file-operations");
-const C = require("../../lib/converters");
+const WorkspaceDocuments = require("../../lib/documents/workspace-documents");
+const WorkspaceFileOperations = require("../../lib/workspace/workspace-file-operations");
+const C = require("../../lib/protocol/converters");
 
 const editorStub = () => ({
   getPath: () => undefined,

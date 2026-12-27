@@ -2,7 +2,7 @@ const { it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 const {
   useServerFixture,
   FIXTURE,

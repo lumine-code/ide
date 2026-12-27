@@ -1,7 +1,7 @@
 const { describe, beforeEach, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const ContextHelpProvider = require("../../lib/context-help-provider");
+const ContextHelpProvider = require("../../lib/providers/context-help-provider");
 const CompletionProvider = require("../../lib/completion-provider");
 const { createDocumentationCodeBlockRenderer } = require("../../lib/documentation-code-block");
 

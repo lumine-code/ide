@@ -6,7 +6,7 @@ const {
   makeManager,
   makeSession: makeProviderSession,
 } = require("../../spec/helpers/refreshing-provider");
-const SemanticTokensProvider = require("../../lib/semantic-tokens-provider");
+const SemanticTokensProvider = require("../../lib/providers/semantic-tokens-provider");
 const LanguageServerManager = require("../../lib/language-server-manager");
 
 const LEGEND = {

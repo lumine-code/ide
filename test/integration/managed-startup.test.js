@@ -31,11 +31,11 @@ describe("managed server registration", () => {
       AbortSignal,
       DOMException,
       require: (request) => {
-        if (request === "./server-release-sources") {
+        if (request === "./installation/server-release-sources") {
           sourceLoads++;
           return Sources;
         }
-        if (request === "./install-api") {
+        if (request === "./installation/install-api") {
           apiLoads++;
           return Api;
         }

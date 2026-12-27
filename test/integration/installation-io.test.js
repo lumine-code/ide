@@ -44,8 +44,8 @@ describe("Installation I/O ownership", () => {
   beforeEach(() => {
     // Earlier package lifecycle specs may discard both helpers and their
     // dependency modules. Always construct and spy on the current generation.
-    InstallApi = require("../../lib/install-api");
-    const ServerReleaseSources = require("../../lib/server-release-sources");
+    InstallApi = require("../../lib/installation/install-api");
+    const ServerReleaseSources = require("../../lib/installation/server-release-sources");
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), "ide-install-io-"));
     owner = new AbortController();
     sources = new ServerReleaseSources({ fetchUrl: async () => response("payload") });
@@ -398,8 +398,8 @@ describe("Installation I/O ownership", () => {
 
   for (const editorRestarts of [false, true]) {
     it(`retains the real lease after unverified npm retirement until ${editorRestarts ? "the owner exits" : "a retry proves it stopped"}`, async () => {
-      const InstallationController = require("../../lib/installation-controller");
-      const InstallationStore = require("../../lib/installation-store");
+      const InstallationController = require("../../lib/installation/installation-controller");
+      const InstallationStore = require("../../lib/installation/installation-store");
       const adapter = { id: "ide-fixture" };
       const store = new InstallationStore({ storageRoot: scratch });
       const controller = new InstallationController({

@@ -4,7 +4,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const LanguageServerManager = require("../../lib/language-server-manager");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 
 describe("Workspace edits with empty targets", () => {
   let manager, tempDir;

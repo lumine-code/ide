@@ -2,7 +2,7 @@ const useClock = require("../../spec/helpers/use-clock");
 const { describe, beforeEach, afterEach, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { isDeepStrictEqual } = require("node:util");
-const ServerActivity = require("../../lib/server-activity");
+const ServerActivity = require("../../lib/servers/server-activity");
 const LanguageServerManager = require("../../lib/language-server-manager");
 const makeBusySignal = require("../../spec/helpers/busy-signal");
 

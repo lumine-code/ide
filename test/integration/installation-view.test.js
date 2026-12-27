@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const Manager = require("../../lib/language-server-manager");
 const ManagedServers = require("../../lib/managed-servers");
-const ManagedServersView = require("../../lib/managed-servers-view");
+const ManagedServersView = require("../../lib/views/managed-servers-view");
 
 describe("managed installation view", () => {
   let manager, managed, scratch, storageRoot, adapter, view;

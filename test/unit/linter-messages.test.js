@@ -1,12 +1,12 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
-const C = require("../../lib/converters");
+const C = require("../../lib/protocol/converters");
 const {
   toLinterMessages,
   toLinterMessagesAsync,
   toNotebookLinterMessages,
-} = require("../../lib/linter-messages");
+} = require("../../lib/diagnostics/linter-messages");
 
 describe("LSP diagnostics linter mapping", () => {
   it("maps the same owned buffer in synchronous and cooperative file reports", async () => {

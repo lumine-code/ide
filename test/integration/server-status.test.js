@@ -74,11 +74,11 @@ describe("ide status-bar item", () => {
     const firstRequire = createRequire(path.join(first.path, "package.json"));
     const previous = main.ServerStatusView;
     assert.equal(view.constructor, previous);
-    assert.equal(firstRequire("./lib/server-status-view"), previous);
+    assert.equal(firstRequire("./lib/views/server-status-view"), previous);
     assert.ok(!Object.keys(main).includes("ServerStatusView"));
     await lumine.packages.unloadPackage("ide");
     const coldRequire = createRequire(path.join(first.path, "package.json"));
-    const coldConstructor = coldRequire("./lib/server-status-view");
+    const coldConstructor = coldRequire("./lib/views/server-status-view");
     assert.notEqual(coldConstructor, previous);
     const current = await lumine.packages.activatePackage("ide");
     main = current.mainModule;
@@ -87,7 +87,7 @@ describe("ide status-bar item", () => {
     flush();
     const currentRequire = createRequire(path.join(current.path, "package.json"));
     assert.equal(view.constructor, main.ServerStatusView);
-    assert.equal(currentRequire("./lib/server-status-view"), main.ServerStatusView);
+    assert.equal(currentRequire("./lib/views/server-status-view"), main.ServerStatusView);
     assert.equal(main.ServerStatusView, coldConstructor);
     assert.notEqual(main.ServerStatusView, previous);
     assert.equal(view.label.textContent, "IDE (0)");

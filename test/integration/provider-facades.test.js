@@ -1,6 +1,6 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const ProviderFacades = require("../../lib/provider-facades");
+const ProviderFacades = require("../../lib/providers/provider-facades");
 
 describe("Provider facade activation ownership", () => {
   let main, first, fresh, providers;

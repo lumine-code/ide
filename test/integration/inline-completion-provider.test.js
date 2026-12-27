@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { Point, Range } = require("lumine");
-const InlineCompletionProvider = require("../../lib/inline-completion-provider");
+const InlineCompletionProvider = require("../../lib/providers/inline-completion-provider");
 const Manager = require("../../lib/language-server-manager");
 const Session = require("../../lib/server-session");
 

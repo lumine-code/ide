@@ -8,7 +8,7 @@ const crypto = require("crypto");
 const tar = require("tar");
 const LanguageServerManager = require("../../lib/language-server-manager");
 const ManagedServers = require("../../lib/managed-servers");
-const InstallApi = require("../../lib/install-api");
+const InstallApi = require("../../lib/installation/install-api");
 
 const respond = (body) => ({
   ok: true,
