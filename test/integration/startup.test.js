@@ -125,6 +125,11 @@ global.lumine = {
   };
   const registered = service.registerAdapter(adapter);
   assert.equal(main.manager.adapters.get(adapter.id), adapter);
+  const budgetPath = ${JSON.stringify(require.resolve("../../lib/documents/document-budget"))};
+  assert.equal(require.cache[budgetPath], undefined);
+  assert.equal(service.getDocumentAvailability(null).reason, "closed");
+  assert.ok(require.cache[budgetPath]);
+  assert.equal(main.manager.budgetSubscription, undefined);
   assert.equal(main.managedServers, undefined);
   let delegates = 0;
   const linterConnection = main.consumeLinterRegistry(() => {
