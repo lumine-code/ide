@@ -359,6 +359,35 @@ describe("Managed release fallback qualification", () => {
         else process.env[key] = old;
       }
     });
+  it("uses the verified asset transport for checksum redirects and checks the payload", async (t) => {
+    const sidecar = `${url}.sha256`;
+    const checksum = "b".repeat(64);
+    const signal = new AbortController().signal;
+    const sources = new ServerReleaseSources({
+      fetchPolicy: { attempts: 1 },
+      fetchUrl: async (target) => {
+        assert.equal(target, sidecar);
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    const fallback = t.mock.method(sources, "githubAssetFallback", async (target, options) => {
+      assert.equal(target, sidecar);
+      assert.equal(options.signal, signal);
+      return Buffer.from(`${checksum}  server.zip\n`);
+    });
+    assert.equal(
+      await sources.releaseChecksum(url, "sha256-sidecar", { signal }),
+      `sha256:${checksum}`,
+    );
+    assert.equal(fallback.mock.callCount(), 1);
+    await assert.rejects(
+      sources.verify(Buffer.from("different"), url, "sha256-sidecar", { signal }),
+      {
+        message: /checksum|SHA-256/i,
+      },
+    );
+  });
+
   it("preserves the primary retry budget and uses fallback only after a classified failure", async (t) => {
     for (const failure of ["transport", "status"]) {
       let calls = 0;

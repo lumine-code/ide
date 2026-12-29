@@ -24,6 +24,7 @@ describe("Managed npm companion version ranges through the IDE service", () => {
       requested.push(request.url);
       const body = routes.get(request.url);
       response.writeHead(body === undefined ? 404 : 200, {
+        "Access-Control-Allow-Origin": window.location.origin,
         "Content-Type": Buffer.isBuffer(body) ? "application/octet-stream" : "application/json",
       });
       response.end(body === undefined ? "{}" : body);
