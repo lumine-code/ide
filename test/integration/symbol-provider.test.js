@@ -148,6 +148,33 @@ describe("symbol services", () => {
     globalThis.assertCalledWith(status, { state: "partial" });
     assert.notEqual(manager.log.mock.callCount(), 0);
   });
+
+  it("canonicalizes a shared path once as server batches arrive out of order", async (t) => {
+    const first = addSession("first", []);
+    const pending = Promise.withResolvers();
+    first.request.mock.mockImplementation(() => pending.promise);
+    const earlier = [symbol("top"), symbol("shared")];
+    addSession("second", [symbol("shared"), symbol("tail")]);
+    const paths = t.mock.method(C, "pathToUri");
+    const updates = [];
+    const results = await provider.searchWorkspaceSymbols("", {
+      paths: [root],
+      onSymbols(batch) {
+        updates.push(batch.map((item) => item.name));
+        pending.resolve(earlier);
+        batch.length = 0;
+      },
+    });
+    assert.deepEqual(updates, [
+      ["shared", "tail"],
+      ["top", "shared", "tail"],
+    ]);
+    assert.deepEqual(
+      results.map((item) => item.name),
+      updates[1],
+    );
+    assert.equal(paths.mock.callCount(), 1);
+  });
   it("reports an error when every supporting backend fails", async () => {
     const failure = new Error("failed");
     addSession("failed", []).request.mock.mockImplementation(async () => {
@@ -220,6 +247,22 @@ describe("symbol services", () => {
       found.map(({ uri }) => uri),
       [firstUri, secondUri],
     );
+  });
+
+  it("aborts pending symbol searches on unload and ignores late replies", async () => {
+    const pending = Promise.withResolvers();
+    const session = addSession("js", []);
+    session.request.mock.mockImplementation(() => pending.promise);
+    const onSymbols = mock.fn();
+    const onStatus = mock.fn();
+    const result = provider.searchWorkspaceSymbols("query", { paths: [root], onSymbols, onStatus });
+    const { signal } = session.request.mock.calls[0].arguments[2];
+    provider.destroy();
+    assert.equal(signal.aborted, true);
+    pending.resolve([symbol("late")]);
+    await assert.rejects(result, { name: "AbortError" });
+    assert.equal(onSymbols.mock.callCount(), 0);
+    assert.equal(onStatus.mock.callCount(), 0);
   });
   it("captures definition position before awaiting document readiness", async () => {
     const target = symbol("target").location;

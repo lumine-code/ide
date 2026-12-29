@@ -419,6 +419,92 @@ describe("AST document projections", () => {
         traffic.findIndex((item) => item.method === "textDocument/documentSymbol"),
     );
   });
+
+  it("maps nested symbols once per source without losing protected anchors or opaque data", async () => {
+    await start();
+    await session.openEditor(editor);
+    const uri = C.pathToUri(editor.getPath());
+    const span = (line) => ({ start: { line, character: 0 }, end: { line, character: 4 } });
+    const data = { range: span(3) };
+    const leaf = { name: "result", kind: 13, range: span(7), selectionRange: span(7), data };
+    const hidden = { ...leaf, selectionRange: span(3), children: [leaf] };
+    const parent = {
+      name: "outer",
+      kind: 5,
+      range: { start: span(1).start, end: span(7).end },
+      selectionRange: span(1),
+      children: [hidden, ...Array(256).fill(leaf)],
+    };
+    const rows = [parent, { name: "flat", kind: 13, location: { uri, range: span(1) } }];
+    mock.method(session, "requestWithProgress", async () => rows);
+    const lookups = mock.method(C, "uriKey");
+    const result = await session.request("textDocument/documentSymbol", { textDocument: { uri } });
+    assert.ok(lookups.mock.callCount() < 64, "URI decoding should be independent of child count");
+    assert.deepEqual(result[0].range, parent.range);
+    assert.equal(result[0].children.length, 256);
+    assert.deepEqual(result[0].children[0], leaf);
+    assert.equal(result[0].children[0].data, data);
+    assert.ok(session.responseProjection(result[0].children[0]), "Retain the child's projection");
+    assert.deepEqual(result[1], rows[1]);
+    assert.equal(parent.children.length, 257);
+  });
+
+  it("maps deep symbol trees without recursive calls", async () => {
+    await start();
+    await session.openEditor(editor);
+    const range = { start: { line: 1, character: 0 }, end: { line: 1, character: 4 } };
+    let rows = [];
+    for (let i = 4095; i >= 0; i--)
+      rows = [{ name: String(i), range, selectionRange: range, children: rows }];
+    mock.method(session, "requestWithProgress", async () => rows);
+    let result = await session.request("textDocument/documentSymbol", {
+      textDocument: { uri: C.pathToUri(editor.getPath()) },
+    });
+    for (let i = 0; i < 4096; i++) {
+      assert.equal(result[0].name, String(i));
+      result = result[0].children;
+    }
+    assert.deepEqual(result, []);
+  });
+
+  for (const reason of ["cancel", "edit"]) {
+    it(`stops projecting a large symbol response on ${reason} before finishing its children`, async () => {
+      await start();
+      await session.openEditor(editor);
+      const uri = C.pathToUri(editor.getPath());
+      const projection = session.projectionForEditor(editor);
+      const controller = new AbortController();
+      const range = { start: { line: 1, character: 0 }, end: { line: 1, character: 4 } };
+      const processed = { count: 0 };
+      const row = {
+        get name() {
+          processed.count++;
+          return "value";
+        },
+        range,
+        selectionRange: range,
+      };
+      const children = Array(16384).fill(row);
+      const response = [{ name: "root", range, selectionRange: range, children }];
+      mock.method(session, "requestWithProgress", async () => {
+        setImmediate(() => {
+          if (reason === "cancel") controller.abort();
+          else if (!editor.isDestroyed()) editor.insertText("changed");
+        });
+        return response;
+      });
+      await assert.rejects(
+        session.request(
+          "textDocument/documentSymbol",
+          { textDocument: { uri } },
+          { signal: controller.signal },
+        ),
+        reason === "cancel" ? { name: "AbortError" } : { code: "PROJECTION_STALE" },
+      );
+      assert.ok(processed.count > 0 && processed.count < children.length, "Stop within the tree");
+      if (reason === "edit") assert.equal(projection.isCurrent(), false);
+    });
+  }
   it("rejects source edits during the initial projection synchronization before RPC", async () => {
     await start();
     await session.openEditor(editor);

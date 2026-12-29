@@ -181,6 +181,50 @@ describe("SemanticTokensProvider", () => {
     assert.deepEqual(data, [1, 2, 3, 4, 5, 6, 7]);
   });
 
+  it("keeps the previous paint on an unusable delta and recovers with a full request", async () => {
+    const data = [0, 0, 1, 0, 0];
+    const session = makeSession((method) =>
+      method.endsWith("/delta")
+        ? { resultId: "broken", edits: [{ start: 5, deleteCount: 1 }] }
+        : { data, resultId: "base" },
+    );
+    provider = new SemanticTokensProvider(makeManager(session));
+    const initial = await provider.semanticTokens(editor);
+    await assert.rejects(provider.semanticTokens(editor), RangeError);
+    assert.deepEqual(await provider.semanticTokens(editor), initial);
+    assert.equal(session.requests.at(-1).method, "textDocument/semanticTokens/full");
+  });
+
+  it("filters projected tokens without losing relative offsets or publishing stale colors", async () => {
+    const session = makeSession(() => ({
+      resultId: "base",
+      data: [1, 5, 2, 0, 0, 0, 4, 2, 1, 1, 0, 3, 5, 2, 2],
+    }));
+    let active = false;
+    session.responseProjection = () => ({
+      isCurrent: () => active,
+      fromServerRange: ([[row, column], [, end]]) =>
+        column === 5
+          ? null
+          : {
+              start: { row: row + 2, column: column - 1 },
+              end: { row: row + 2, column: end - 1 },
+            },
+      ownsRange: (range) => range.start.column !== 8,
+    });
+    provider = new SemanticTokensProvider(makeManager(session));
+    await assert.rejects(provider.semanticTokens(editor), { code: "PROJECTION_STALE" });
+    assert.equal(provider.caches.has(editor), false);
+    active = true;
+    const expected = [{ row: 3, column: 11, length: 5, type: "string", modifiers: ["deprecated"] }];
+    assert.deepEqual(await provider.semanticTokens(editor), expected);
+    assert.deepEqual(await provider.semanticTokensInRange(editor, [0, 1]), expected);
+    active = false;
+    await assert.rejects(provider.semanticTokensInRange(editor, [0, 1]), {
+      code: "PROJECTION_STALE",
+    });
+  });
+
   it("applies a single delta without mutating its base or spreading a large insertion", () => {
     provider = new SemanticTokensProvider(makeManager(null));
     const source = Object.freeze([1, 2, 3, 4, 5]);
@@ -211,6 +255,13 @@ describe("SemanticTokensProvider", () => {
     });
   });
 
+  it("does not repeat modifiers when the legend exceeds the width of the bitset", () => {
+    provider = new SemanticTokensProvider(makeManager(null));
+    const tokenModifiers = Array.from({ length: 64 }, (_, i) => `modifier${i}`);
+    const [token] = provider.decode([0, 0, 1, 0, 0x40000001], { ...LEGEND, tokenModifiers });
+    assert.deepEqual(token.modifiers, ["modifier0", "modifier30"]);
+  });
+
   it("can choose range before requesting full tokens and forwards its abort signal", async () => {
     const session = makeSession();
     const reply = session.holdNextRequest();
@@ -232,6 +283,7 @@ describe("SemanticTokensProvider", () => {
     provider = new SemanticTokensProvider(makeManager(session));
 
     await provider.semanticTokens(editor);
+    assert.equal(provider.caches.has(editor), false);
     await provider.semanticTokens(editor);
 
     assert.deepEqual(
@@ -280,6 +332,7 @@ describe("SemanticTokensProvider", () => {
     provider = new SemanticTokensProvider(makeManager(session));
 
     await provider.semanticTokens(editor);
+    assert.equal(provider.caches.has(editor), false);
     await provider.semanticTokens(editor);
     assert.equal(
       session.requests.every(({ method }) => method === "textDocument/semanticTokens/full"),
@@ -447,13 +500,23 @@ describe("SemanticTokensProvider", () => {
     const manager = new LanguageServerManager();
     provider = new SemanticTokensProvider(manager);
     try {
+      const routes = mock.method(manager, "sessionsForEditor");
       const invalidated = [];
       provider.onDidInvalidate(({ editor }) => invalidated.push(editor));
       manager.requestRefresh(session, "semanticTokens");
-      assert.deepEqual(invalidated, [editor, split]);
+      assert.equal(invalidated.length, 2);
+      assert.ok(invalidated[0] === editor && invalidated[1] === split, "Both views should refresh");
+      assert.ok(
+        !routes.mock.calls.some(({ arguments: [item] }) => item === editor),
+        "Already attached",
+      );
       session.documents.clear();
       manager.requestRefresh(session, "semanticTokens");
       assert.equal(invalidated.length, 2);
+      assert.ok(
+        routes.mock.calls.some(({ arguments: [item] }) => item === editor),
+        "Check new routes",
+      );
     } finally {
       split.destroy();
       await manager.deactivate();
