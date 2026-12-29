@@ -162,6 +162,35 @@ describe("CompletionProvider request ownership", () => {
     assert.equal(slow.requests.length, 0);
   });
 
+  it("keeps the selected source stable across a delayed server response and caches its details", async () => {
+    const startup = Promise.withResolvers();
+    const publication = Promise.withResolvers();
+    const fast = sessionWith(
+      (method) =>
+        method === "completionItem/resolve"
+          ? { label: "console", documentation: "Console documentation" }
+          : [{ label: "console" }],
+      { completionProvider: { resolveProvider: true } },
+    );
+    const slow = sessionWith(() => [{ label: "config" }]);
+    const manager = managerWith(fast, slow);
+    manager.sessionsForEditorWhenReady = () => [fast, startup.promise];
+    provider = new CompletionProvider(manager);
+    const request = requestFor(stubEditor());
+    const final = provider.getSuggestions({ ...request, publishSuggestions: publication.resolve });
+    const [selected] = await publication.promise;
+    const detailed = await provider.getSuggestionDetailsOnSelect(selected);
+    startup.resolve(slow);
+    const items = await final;
+    assert.deepEqual(
+      items.map((item) => item.text),
+      ["config", "console"],
+    );
+    assert.ok(items[1] === selected, "Autocomplete should recognize its already resolved row");
+    const cached = await provider.getSuggestions({ ...request, activatedManually: false });
+    assert.ok(cached[1] === detailed, "The next request should reuse the resolved documentation");
+  });
+
   it("retries only the incomplete or failed source and scopes incomplete triggers to the word", async () => {
     const complete = sessionWith(() => [{ label: "console" }]);
     const incomplete = sessionWith(() => ({ isIncomplete: true, items: [{ label: "const" }] }));
@@ -840,6 +869,39 @@ describe("CompletionProvider duplicate server data", () => {
     prefix: "<",
   };
 
+  it("avoids serializing unique labels and shares suffix and Markdown work within an adapter", async (t) => {
+    const data = { toJSON: t.mock.fn(() => "unique") };
+    const item = (label) => ({
+      label,
+      data,
+      documentation: { kind: "markdown", value: "**Documentation**" },
+      textEdit: {
+        insert: itemWithEdit(label, 1).textEdit.range,
+        replace: itemWithEdit(label, 3).textEdit.range,
+        newText: label,
+      },
+    });
+    const session = sessionWith(() => [item("link"), item("list")]);
+    session.adapter = { getDocumentationCodeBlockProjection() {} };
+    const provider = new CompletionProvider(managerWith(session));
+    t.after(() => provider.dispose());
+    lumine.config.set("autocomplete.consumeSuffix", true);
+    const read = t.mock.method(lumine.config, "get");
+    const [first, second] = await provider.getSuggestions(request);
+    assert.equal(
+      globalThis.callArgs(read).filter(([key]) => key === "autocomplete.consumeSuffix").length,
+      1,
+    );
+    assert.equal(data.toJSON.mock.callCount(), 0);
+    assert.equal(first.textEdit.range[1][1], 3);
+    assert.equal(second.textEdit.range[1][1], 3);
+    assert.equal(first.descriptionCodeBlockRenderer, second.descriptionCodeBlockRenderer);
+    lumine.config.set("autocomplete.consumeSuffix", false);
+    const [refreshed] = await provider.getSuggestions({ ...request, activatedManually: true });
+    assert.equal(first.descriptionCodeBlockRenderer, refreshed.descriptionCodeBlockRenderer);
+    assert.equal(refreshed.textEdit.range[1][1], 1);
+  });
+
   it("merges identical insertions from one server and keeps available documentation", async () => {
     const item = itemWithEdit("link", 1);
     const session = sessionWith(() => ({
@@ -948,14 +1010,16 @@ describe("CompletionProvider caching", () => {
   });
 
   it("keeps a grown plain-text edit when resolve only fills in documentation", async () => {
+    const command = { command: "editor.action.triggerSuggest" };
+    const activateSuggestionList = mock.fn();
     const session = sessionWith(
       (method) =>
         method === "completionItem/resolve"
           ? { label: "console", documentation: "Console documentation" }
-          : { items: [itemWithEdit("console", 2)] },
+          : { items: [{ ...itemWithEdit("console", 2), command, insertText: "console.log" }] },
       { completionProvider: { resolveProvider: true } },
     );
-    const provider = new CompletionProvider(managerWith(session));
+    const provider = new CompletionProvider(managerWith(session), { activateSuggestionList });
     const editor = stubEditor("con");
     await provider.getSuggestions({ editor, bufferPosition: { row: 0, column: 2 }, prefix: "co" });
     const grown = (
@@ -971,6 +1035,62 @@ describe("CompletionProvider caching", () => {
       [0, 3],
     ]);
     assert.equal(detailed.description, "Console documentation");
+    assert.equal(detailed.text, "console.log");
+    provider.onDidInsertSuggestion({ editor, suggestion: detailed });
+    assert.equal(activateSuggestionList.mock.callCount(), 1);
+    provider.dispose();
+  });
+  it("keeps resolved details and anchored edits when a server echoes the original range", async (t) => {
+    const additionalTextEdits = [
+      {
+        range: { start: { line: 0, character: 3 }, end: { line: 0, character: 9 } },
+        newText: "tail",
+      },
+      {
+        range: { start: { line: 1, character: 3 }, end: { line: 1, character: 9 } },
+        newText: "later",
+      },
+    ];
+    const session = sessionWith(
+      (method, item) =>
+        method === "completionItem/resolve"
+          ? { ...item, documentation: "Console documentation", additionalTextEdits }
+          : [itemWithEdit("console", 2)],
+      { completionProvider: { resolveProvider: true } },
+    );
+    const provider = new CompletionProvider(managerWith(session));
+    t.after(() => provider.dispose());
+    const editor = stubEditor("cons");
+    const complete = async (prefix) =>
+      (
+        await provider.getSuggestions({
+          editor,
+          bufferPosition: { row: 0, column: prefix.length },
+          prefix,
+        })
+      )[0];
+    await complete("co");
+    const detailed = await provider.getSuggestionDetailsOnSelect(await complete("con"));
+    assert.equal(detailed.textEdit.range[1][1], 3);
+    assert.deepEqual(detailed.additionalTextEdits[0].range, [
+      [0, 4],
+      [0, 10],
+    ]);
+    for (const prefix of ["cons", "co"]) {
+      const cached = await complete(prefix);
+      assert.equal(cached.description, "Console documentation");
+      assert.equal(cached.textEdit.range[1][1], prefix.length);
+      assert.deepEqual(cached.additionalTextEdits[0].range, [
+        [0, prefix.length + 1],
+        [0, prefix.length + 7],
+      ]);
+      assert.deepEqual(cached.additionalTextEdits[1].range, [
+        [1, 3],
+        [1, 9],
+      ]);
+      await provider.getSuggestionDetailsOnSelect(cached);
+    }
+    assert.equal(session.requests.length, 2);
   });
   it("grows the cached edit range as the user keeps typing", async () => {
     const session = sessionWith(() => ({

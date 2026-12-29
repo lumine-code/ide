@@ -2,8 +2,135 @@ const { describe, it, mock } = require("node:test");
 const assert = require("node:assert/strict");
 const ServerSession = require("../../lib/server-session");
 const IntentionsProvider = require("../../lib/providers/intentions-provider");
+const CodeLensProvider = require("../../lib/providers/code-lens-provider");
+const CompletionProvider = require("../../lib/completion-provider");
+const LanguageServerManager = require("../../lib/language-server-manager");
+const { canExecute } = require("../../lib/servers/server-commands");
+
+function scopedCommands(t) {
+  const manager = new LanguageServerManager();
+  t.after(() => manager.deactivate());
+  const session = new ServerSession(manager, { id: "custom:commands" }, __dirname, {});
+  session.state = "running";
+  session.capabilities = {
+    codeLensProvider: { resolveProvider: true },
+    codeActionProvider: { resolveProvider: true },
+    executeCommandProvider: { commands: ["server.static"] },
+  };
+  manager.registerCapabilities(session, [
+    {
+      id: "js",
+      method: "workspace/executeCommand",
+      registerOptions: {
+        commands: ["server.js"],
+        documentSelector: [{ language: "javascript", scheme: "file" }],
+      },
+    },
+    {
+      id: "shared",
+      method: "workspace/executeCommand",
+      registerOptions: { commands: ["server.shared"] },
+    },
+  ]);
+  t.mock.method(manager, "activeSessionsForEditor", async () => [session]);
+  const editor = (scopeName) => ({ getGrammar: () => ({ scopeName }), getPath: () => __filename });
+  const js = editor("source.js");
+  const py = editor("source.python");
+  const calls = [];
+  const command = { command: "server.js", title: "JavaScript" };
+  session.request = async (method, params) => {
+    if (method === "workspace/executeCommand") calls.push(params.command);
+    if (method === "textDocument/codeAction") return [command, { title: "Resolve", data: {} }];
+    if (method === "codeAction/resolve") return { edit: { changes: {} }, command };
+    if (method === "textDocument/codeLens") {
+      const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 4 } };
+      return [{ range, command }, { range }];
+    }
+    if (method === "codeLens/resolve") return { command };
+  };
+  return { manager, session, js, py, calls };
+}
 
 describe("language-server command capabilities", () => {
+  it("applies document selectors to direct and resolved code lenses", async (t) => {
+    const { manager, js, py, calls } = scopedCommands(t);
+    const provider = new CodeLensProvider(manager);
+    t.after(() => provider.dispose());
+    const foreign = await provider.codeLenses(py);
+    assert.equal(foreign.length, 1);
+    assert.equal(await provider.resolveCodeLens(foreign[0]), null);
+    const [active, placeholder] = await provider.codeLenses(js);
+    await active.execute();
+    const resolved = await provider.resolveCodeLens(placeholder);
+    await resolved.execute();
+    assert.deepEqual(calls, ["server.js", "server.js"]);
+  });
+
+  it("checks a repeated lens command once per list and again when selected", async (t) => {
+    const { manager, session, js, py, calls } = scopedCommands(t);
+    const provider = new CodeLensProvider(manager);
+    t.after(() => provider.dispose());
+    const items = Array.from({ length: 1000 }, (_, line) => ({
+      range: { start: { line, character: 0 }, end: { line, character: 1 } },
+      command: { title: "Run", command: "server.js", arguments: [line] },
+    }));
+    const request = session.request;
+    session.request = (method, params) =>
+      method === "textDocument/codeLens" ? Promise.resolve(items) : request(method, params);
+    const selectors = t.mock.method(manager, "selectorMatches");
+    const lenses = await provider.codeLenses(js);
+    assert.equal(lenses.length, items.length);
+    assert.equal(selectors.mock.callCount(), 1);
+    assert.equal((await provider.codeLenses(py)).length, 0);
+    assert.equal(selectors.mock.callCount(), 2);
+    await lenses[999].execute();
+    assert.equal(selectors.mock.callCount(), 3);
+    assert.deepEqual(calls, ["server.js"]);
+  });
+
+  it("checks a completion's inserting editor and keeps unrestricted commands available", (t) => {
+    const { manager, session, js, py, calls } = scopedCommands(t);
+    const provider = new CompletionProvider(manager);
+    t.after(() => provider.dispose());
+    const insert = (editor, command) =>
+      provider.onDidInsertSuggestion({
+        editor,
+        suggestion: { _lspSession: session, _lspItem: { command: { command } } },
+      });
+    insert(py, "server.js");
+    insert(js, "server.js");
+    insert(py, "server.shared");
+    insert(py, "server.static");
+    assert.deepEqual(calls, ["server.js", "server.shared", "server.static"]);
+    assert.equal(canExecute(session, "server.shared"), true);
+    assert.equal(canExecute(session, "server.static"), true);
+  });
+
+  it("filters bare and resolved intentions and checks the command again after a workspace edit", async (t) => {
+    const { manager, session, js, py, calls } = scopedCommands(t);
+    const provider = new IntentionsProvider(manager);
+    const actions = (textEditor) =>
+      provider.getIntentions({ textEditor, bufferPosition: { row: 0, column: 0 } });
+    const applied = t.mock.method(manager, "applyWorkspaceEdit", async () => {
+      manager.unregisterCapabilities(session, [{ id: "js" }]);
+      return true;
+    });
+    t.mock.method(lumine.notifications, "addWarning", () => {});
+    const foreign = await actions(py);
+    assert.deepEqual(
+      foreign.map((item) => item.title),
+      ["Resolve"],
+    );
+    await foreign[0].selected();
+    assert.equal(applied.mock.callCount(), 0);
+    const [direct, lazy] = await actions(js);
+    await direct.selected();
+    await lazy.selected();
+    await direct.selected();
+    assert.equal(applied.mock.callCount(), 1);
+    assert.deepEqual(calls, ["server.js"]);
+  });
+
   it("combines static and independently registered command sets and honours removal", () => {
     const registrations = new Map([
       [

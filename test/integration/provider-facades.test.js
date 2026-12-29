@@ -76,6 +76,7 @@ describe("Provider facade activation ownership", () => {
     assert.equal(await fresh.codeFormatFile.canFormat({}), true);
     assert.deepEqual(await fresh.codeFormatFile.formatEntireFile({}), []);
     assert.deepEqual(await fresh.codeLens.codeLenses({}), []);
+    assert.equal(fresh.codeLens.preserveMarkerOnReuse, true);
     assert.equal(await fresh.codeLens.resolveCodeLens({}), null);
     assert.deepEqual(await fresh.semanticTokens.semanticTokensInRange({}, [0, 1]), []);
     assert.notEqual(providers.codeFormatProvider.canFormat.mock.callCount(), 0);

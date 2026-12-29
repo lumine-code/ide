@@ -688,10 +688,11 @@ describe("AST document projections", () => {
       data: { symbol: "print" },
       command: { command: "server.afterImport" },
     };
+    const items = [item];
     const send = session.connection.request.bind(session.connection);
     const wire = mock.method(session.connection, "request", (method, params, options) => {
       if (method === "textDocument/completion")
-        return Promise.resolve({ isIncomplete: false, items: [item] });
+        return Promise.resolve({ isIncomplete: false, items });
       if (method === "completionItem/resolve")
         return Promise.resolve(
           resolve ? resolve(params) : { ...params, documentation: "Resolved print" },
@@ -715,8 +716,28 @@ describe("AST document projections", () => {
         value,
       );
     const requests = (method) => globalThis.callArgs(wire).filter((args) => args[0] === method);
-    return { provider, item, complete, append, requests };
+    return { provider, item, items, complete, append, requests };
   }
+  it("checks the projected document once per list boundary while retaining individual edit geometry", async () => {
+    const { provider, items, complete, append, requests } = await completionFixture();
+    for (let i = 0; i < 100; i++) items.push({ label: `print${i}` });
+    const first = await complete("pr");
+    const validate = mock.method(session, "canRenewCompletionResponse");
+    append(2, "i");
+    const renewed = await complete("pri");
+    assert.equal(requests("textDocument/completion").length, 1);
+    assert.equal(first.length, 101);
+    assert.equal(renewed.length, 101);
+    assert.ok(validate.mock.callCount() <= 2, "List validation must not scale with row count");
+    assert.equal(session.isResponseCurrent(first.at(-1)._lspItem), false);
+    assert.equal(session.isResponseCurrent(renewed.at(-1)._lspItem), true);
+    assert.equal(renewed[0].textEdit.range[1][1], 3);
+    assert.equal(
+      (await provider.getSuggestionDetailsOnSelect(renewed.at(-1))).description,
+      "Resolved print",
+    );
+    provider.dispose();
+  });
   it("reuses complete identity suggestions with fresh resolve geometry while a prefix grows", async () => {
     const { provider, item, complete, append, requests } = await completionFixture();
     const first = (await complete("pr"))[0];
@@ -749,6 +770,54 @@ describe("AST document projections", () => {
     editor.setTextInBufferRange(third.textEdit.range, third.textEdit.newText);
     assert.equal(editor.lineTextForBufferRow(2), "print");
   });
+  it("compares shared UTF-16 snapshots at the insertion point across consecutive prefix changes", async () => {
+    const { provider, complete, append, requests } = await completionFixture({
+      sourceText: "# 😀\r\n# %% [code]\r\npr",
+    });
+    try {
+      await complete("pr");
+      const buffer = editor.getBuffer();
+      const snapshot = buffer.getTextSnapshot();
+      const initial = provider.cache.entries.get(session);
+      assert.ok(initial.snapshot === snapshot, "Capture the original text without a second copy");
+      append(2, "β");
+      await complete("prβ");
+      const renewed = provider.cache.entries.get(session);
+      assert.ok(renewed.snapshot === buffer.getTextSnapshot(), "Advance the immutable snapshot");
+      assert.equal(renewed.offset, snapshot.length + 1);
+      append(3, "xy");
+      const [row] = await complete("prβxy");
+      assert.equal(row.textEdit.range[1][1], 5);
+      assert.equal(requests("textDocument/completion").length, 1);
+    } finally {
+      provider.dispose();
+    }
+  });
+  for (const [part, row, column] of [
+    ["preceding", 0, 7],
+    ["following", 3, 0],
+  ]) {
+    it(`refetches if a ${part} edit preserves total length while a prefix grows`, async () => {
+      const { provider, complete, append, requests } = await completionFixture({
+        sourceText: "import os\n# %% [code]\npr\nvalue = 1\n",
+      });
+      try {
+        await complete("pr");
+        append(2, "i");
+        editor.setTextInBufferRange(
+          [
+            [row, column],
+            [row, column + 1],
+          ],
+          "t",
+        );
+        await complete("pri");
+        assert.equal(requests("textDocument/completion").length, 2);
+      } finally {
+        provider.dispose();
+      }
+    });
+  }
   it("retains native edits, import data and commands when sparse resolved suggestions are renewed", async () => {
     const { provider, complete, append, requests } = await completionFixture({
       resolve: () => ({ label: "print", documentation: "Sparse documentation" }),

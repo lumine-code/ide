@@ -185,6 +185,99 @@ describe("CodeLensProvider", () => {
     );
   });
 
+  it("keeps a resolved label and action through a failed list refresh", async () => {
+    let failing = false;
+    const session = makeSession(
+      (method, params) => {
+        if (method === "workspace/executeCommand") return params.command;
+        if (failing) throw new Error("ContentModified");
+        if (method === "codeLens/resolve")
+          return { command: { title: "3 references", command: "test.references" } };
+        return [null, lspLens(0, "Test"), lspLens(1, null)];
+      },
+      { codeLensProvider: { resolveProvider: true } },
+    );
+    provider = new CodeLensProvider(makeManager(session));
+    const original = await provider.codeLenses(editor);
+    const resolved = await provider.resolveCodeLens(original[1]);
+    failing = true;
+    const fallback = await provider.codeLenses(editor);
+    assert.deepEqual(
+      fallback.map(({ title }) => title),
+      ["Test", "3 references"],
+    );
+    assert.ok(fallback[1] === resolved, "Use the same resolved action");
+    assert.equal(original[1].title, undefined);
+    assert.equal(await fallback[1].execute(), "test.references");
+  });
+
+  it("shares an outstanding resolution with a refetch that falls back to the same lens", async () => {
+    const session = makeSession(() => [lspLens(0, null)], {
+      codeLensProvider: { resolveProvider: true },
+    });
+    provider = new CodeLensProvider(makeManager(session));
+    const [lens] = await provider.codeLenses(editor);
+    const pending = session.holdNextRequest();
+    const first = provider.resolveCodeLens(lens);
+    await pending.sent;
+    const request = mock.method(session, "request", async () => {
+      throw new Error("ContentModified");
+    });
+    const [fallback] = await provider.codeLenses(editor);
+    const second = provider.resolveCodeLens(fallback);
+    pending.resolve(lspLens(0, "Done"));
+    const [a, b] = await Promise.all([first, second]);
+    assert.ok(a && a === b, "Use one response for both requests");
+    assert.equal(request.mock.callCount(), 1);
+    assert.equal((await provider.codeLenses(editor))[0].title, "Done");
+  });
+
+  it("retires the old command and its pending resolution when a newer list wins", async () => {
+    const session = makeSession(() => [lspLens(0, "Old"), lspLens(1, null)], {
+      codeLensProvider: { resolveProvider: true },
+    });
+    provider = new CodeLensProvider(makeManager(session));
+    const [action, placeholder] = await provider.codeLenses(editor);
+    const pending = session.holdNextRequest();
+    const resolving = provider.resolveCodeLens(placeholder);
+    await pending.sent;
+    const replacement = session.holdNextRequest();
+    const fresh = provider.codeLenses(editor);
+    await replacement.sent;
+    replacement.resolve([lspLens(0, "New"), lspLens(1, "Current")]);
+    await fresh;
+    pending.resolve(lspLens(1, "Stale"));
+    assert.equal(await resolving, null);
+    assert.equal(await action.execute(), null);
+    assert.equal(session.requests.length, 3);
+    session.request = async () => {
+      throw new Error("ContentModified");
+    };
+    assert.deepEqual(
+      (await provider.codeLenses(editor)).map(({ title }) => title),
+      ["New", "Current"],
+    );
+  });
+
+  it("allows another resolution after a transient failure without repeating a success", async () => {
+    let attempt = 0;
+    const session = makeSession(
+      (method) => {
+        if (method === "textDocument/codeLens") return [lspLens(0, null)];
+        if (++attempt === 1) throw new Error("ContentModified");
+        return lspLens(0, "Retry");
+      },
+      { codeLensProvider: { resolveProvider: true } },
+    );
+    provider = new CodeLensProvider(makeManager(session));
+    const [lens] = await provider.codeLenses(editor);
+    await assert.rejects(provider.resolveCodeLens(lens), { message: "ContentModified" });
+    const resolved = await provider.resolveCodeLens(lens);
+    assert.equal(resolved.title, "Retry");
+    assert.ok((await provider.resolveCodeLens(lens)) === resolved, "Use cached resolution");
+    assert.equal(attempt, 2);
+  });
+
   it("does not resolve against a server that never offered to", async () => {
     const session = makeSession((method) =>
       method === "textDocument/codeLens" ? [lspLens(0, null)] : null,
