@@ -215,6 +215,23 @@ describe("RpcConnection", () => {
       assert.equal(fs.existsSync(folder), false);
     });
 
+    it("skips file deletion on ordinary responses and repeated cleanup", async (t) => {
+      const folder = fs.mkdtempSync(path.join(os.tmpdir(), "ide-response-"));
+      const sender = new FileCancellationSender(folder);
+      const unlink = t.mock.method(fs, "unlinkSync");
+      try {
+        await sender.sendCancellation(null, 7);
+        sender.cleanup(8);
+        assert.equal(unlink.mock.callCount(), 0);
+        sender.cleanup(7);
+        sender.cleanup(7);
+        assert.deepEqual(globalThis.callArgs(unlink), [[path.join(folder, "cancellation-7.tmp")]]);
+      } finally {
+        unlink.mock.restore();
+        sender.dispose();
+      }
+    });
+
     it("leaves foreign files in a pre-existing cancellation directory alone", async () => {
       const folder = path.join(os.tmpdir(), "ide-cancellation-spec", `foreign-${Date.now()}`);
       fs.mkdirSync(folder, { recursive: true });
