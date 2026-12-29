@@ -308,7 +308,7 @@ describe("DocumentFeatures", () => {
     globalThis.assertCalledWith(
       lumine.notifications.addWarning,
       "Unable to open the language server link.",
-      { detail: error.message, dismissable: true },
+      { detail: error.message, persistent: true },
     );
   });
 
@@ -321,7 +321,7 @@ describe("DocumentFeatures", () => {
     assert.equal(await features.followDocumentLink(source, { data: 7 }), false);
     globalThis.assertCalledWith(warning, "Language server request 'documentLink/resolve' failed.", {
       detail: "link expired",
-      dismissable: true,
+      persistent: true,
     });
   });
 
@@ -366,7 +366,7 @@ describe("DocumentFeatures", () => {
       "Language server request 'textDocument/foldingRange' failed.",
       {
         detail: "server busy",
-        dismissable: true,
+        persistent: true,
       },
     );
   });

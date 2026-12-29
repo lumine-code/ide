@@ -130,7 +130,7 @@ describe("LanguageServerManager server messages", () => {
     assert.equal(message, "Language server warning");
     assert.deepEqual(options, {
       detail: "Server: Test Language Server\n\nConfiguration file reloaded.",
-      dismissable: true,
+      persistent: true,
     });
   });
 
@@ -144,7 +144,7 @@ describe("LanguageServerManager server messages", () => {
         {
           detail: `Server: Test Language Server\n\n${output}`,
           detailCollapsed: true,
-          dismissable: true,
+          persistent: true,
         },
       ],
     ]);

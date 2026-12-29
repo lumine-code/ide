@@ -35,7 +35,7 @@ describe("LanguageServerManager external URL documents", () => {
     globalThis.assertCalledWith(
       lumine.notifications.addWarning,
       "The language server requested an unsupported external URL.",
-      { dismissable: true },
+      { persistent: true },
     );
   });
 
@@ -52,7 +52,7 @@ describe("LanguageServerManager external URL documents", () => {
     globalThis.assertCalledWith(
       lumine.notifications.addWarning,
       "Unable to open the language server URL.",
-      { detail: error.message, dismissable: true },
+      { detail: error.message, persistent: true },
     );
   });
 });

@@ -90,7 +90,7 @@ describe("Workspace edit target lifetimes", () => {
         {
           detail: cleanupPaths.join("\n"),
           detailCollapsed: true,
-          dismissable: true,
+          persistent: true,
         },
       ],
     ]);

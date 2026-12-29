@@ -45,7 +45,7 @@ it("publishes durable executor effects to every interested session", async () =>
   });
   globalThis.assertCalledWith(warning, "A file operation left recovery paths", {
     detail: cleanup,
-    dismissable: true,
+    persistent: true,
   });
 });
 

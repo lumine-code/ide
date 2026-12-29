@@ -496,7 +496,7 @@ describe("ide package", () => {
 
       globalThis.assertCalledWith(failure, "Language-server formatting failed.", {
         detail: "server failed",
-        dismissable: true,
+        persistent: true,
       });
       second.dispose();
       assert.equal(main.codeFormatExecutor, original);
