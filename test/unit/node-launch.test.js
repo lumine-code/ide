@@ -138,6 +138,7 @@ test("ServerSession forwards IPC runtime arguments through fork options, never s
     if (name === "./servers/server-spawn") return require("../../lib/servers/server-spawn");
     if (name === "./combined-signal") return require("../../lib/combined-signal");
     if (name === "./server-resolver") return require("../../lib/server-resolver");
+    if (name === "./protocol/registrations") return require("../../lib/protocol/registrations");
     if (name === "./protocol/rpc-connection") return { ipc: () => ({}) };
     if (name === "child_process")
       return {

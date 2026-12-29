@@ -169,6 +169,66 @@ describe("LanguageServerManager capabilities", () => {
     assert.deepEqual(announced, [session, session]);
   });
 
+  it("refreshes only the providers affected by a registration batch or replacement", async () => {
+    const SemanticTokens = require("../../lib/providers/semantic-tokens-provider");
+    const InlayHints = require("../../lib/providers/inlay-hints-provider");
+    const CodeLens = require("../../lib/providers/code-lens-provider");
+    const InlineCompletion = require("../../lib/providers/inline-completion-provider");
+    const providers = {
+      tokens: new SemanticTokens(manager),
+      hints: new InlayHints(manager),
+      lenses: new CodeLens(manager),
+      inline: new InlineCompletion(manager),
+    };
+    const SymbolProvider = require("../../lib/providers/symbol-provider");
+    const symbols = new SymbolProvider(manager);
+    const session = { state: "running" };
+    const editor = await lumine.workspace.open();
+    const routes = mock.method(manager, "editorsForSession", () => [editor]);
+    const events = [];
+    for (const [name, provider] of Object.entries(providers))
+      provider.onDidInvalidate(() => events.push(name));
+    symbols.onDidInvalidateWorkspaceSymbols(() => events.push("workspace"));
+    symbols.onDidInvalidateDocumentSymbols(() => events.push("document"));
+    const publicEvents = [];
+    manager.onDidChangeCapabilities((event) => publicEvents.push(Object.keys(event)));
+    try {
+      manager.registerCapabilities(session, [
+        { id: "a", method: "workspace/didChangeWatchedFiles" },
+      ]);
+      manager.unregisterCapabilities(session, [{ id: "a" }]);
+      await Promise.resolve();
+      assert.deepEqual(publicEvents, [["session"], ["session"]]);
+      assert.equal(routes.mock.callCount(), 0);
+      assert.deepEqual(events, []);
+
+      manager.registerCapabilities(session, [
+        { id: "a", method: "textDocument/semanticTokens" },
+        { id: "b", method: "textDocument/semanticTokens" },
+        { id: "c", method: "workspace/symbol" },
+      ]);
+      await Promise.resolve();
+      assert.deepEqual(events.splice(0), ["tokens", "workspace"]);
+      manager.registerCapabilities(session, [
+        { id: "a", method: "textDocument/inlayHint" },
+        { id: "d", method: "textDocument/documentSymbol" },
+      ]);
+      await Promise.resolve();
+      assert.deepEqual(events.splice(0), ["tokens", "hints", "document"]);
+      manager.unregisterCapabilities(session, [{ id: "a" }, { id: "d" }]);
+      await Promise.resolve();
+      assert.deepEqual(events.splice(0), ["hints", "document"]);
+      manager.registerCapabilities(session, [
+        { id: "e", method: "workspace/executeCommand" },
+        { id: "f", method: "textDocument/inlineCompletion" },
+      ]);
+      assert.deepEqual(events, ["lenses", "inline"]);
+    } finally {
+      symbols.destroy();
+      for (const provider of Object.values(providers)) provider.dispose();
+    }
+  });
+
   it("releases dynamic registrations with their terminal session", () => {
     const session = { state: "running", adapter: { grammarScopes: [] } };
     manager.registerCapabilities(session, [
@@ -180,6 +240,49 @@ describe("LanguageServerManager capabilities", () => {
     manager.didChangeSession(session);
 
     assert.equal(manager.dynamicCapabilities.has(session), false);
+  });
+
+  it("looks up hot methods without revisiting unrelated registrations on each key", () => {
+    const session = new ServerSession(
+      manager,
+      { id: "test", grammarScopes: ["source.js"] },
+      "",
+      {},
+    );
+    session.state = "running";
+    let inspected = 0;
+    const watchers = Array.from({ length: 256 }, (_, i) => ({
+      id: `watch-${i}`,
+      get method() {
+        inspected++;
+        return "workspace/didChangeWatchedFiles";
+      },
+    }));
+    const method = "textDocument/signatureHelp";
+    const options = { triggerCharacters: ["("] };
+    manager.registerCapabilities(session, [
+      ...watchers,
+      { id: "first", method, registerOptions: options },
+      { id: "second", method, registerOptions: { triggerCharacters: [","] } },
+    ]);
+    assert.equal(session.capabilityOptions(method), options);
+    inspected = 0;
+    for (let i = 0; i < 24; i++) {
+      assert.equal(session.capabilityOptions(method), options);
+      assert.equal(session.supports(method), true);
+      assert.equal(session.supports("textDocument/diagnostic"), false);
+      assert.equal(session.canExecuteCommand("run"), false);
+    }
+    assert.equal(inspected, 0);
+    manager.registerCapabilities(session, [
+      { id: "first", method: "workspace/executeCommand", registerOptions: { commands: ["run"] } },
+    ]);
+    assert.equal(session.canExecuteCommand("run"), true);
+    assert.deepEqual(session.capabilityOptions(method).triggerCharacters, [","]);
+    manager.unregisterCapabilities(session, [{ id: "second" }]);
+    assert.equal(session.supports(method), false);
+    manager.unregisterCapabilities(session, [{ id: "first" }]);
+    assert.equal(session.canExecuteCommand("run"), false);
   });
 
   it("carries the options a dynamic registration was made with", () => {

@@ -506,4 +506,141 @@ describe("language-server document allocation budgets", () => {
     lumine.config.set(Budget.SETTING, 2);
     assert.equal(provider.captureEditor(editor)(), true);
   });
+
+  it("uses only the manager's shared buffer check for three providers in two views", (t) => {
+    const split = editor.copy();
+    t.after(() => split.destroy());
+    manager.watchEditor(split);
+    mock.method(manager, "reattachEditor", async () => {});
+    const buffer = editor.getBuffer();
+    const subscribe = mock.method(buffer, "onDidChangeText");
+    const refresh = mock.method(RefreshingProvider.prototype, "refreshEditorContext");
+    const providers = ["semanticTokens", "inlayHint", "codeLens"].map(
+      (kind) => new RefreshingProvider(manager, {}, kind),
+    );
+    t.after(() => providers.forEach((item) => item.dispose()));
+    const invalidations = [];
+    for (const item of providers) {
+      item.onDidInvalidate(({ editor }) => invalidations.push(editor));
+      item.captureEditor(editor);
+      item.captureEditor(split);
+    }
+    refresh.mock.resetCalls();
+    for (let i = 0; i < 24; ++i) editor.insertText("a");
+    assert.equal(refresh.mock.callCount(), 0);
+    assert.equal(subscribe.mock.callCount(), 0);
+    assert.equal(invalidations.length, 0);
+    mock.method(buffer, "canMaterializeText", () => false);
+    split.insertText("b");
+    for (const view of [editor, split])
+      assert.equal(invalidations.filter((item) => item === view).length, 3);
+  });
+
+  it("observes an initial refusal and hands a startup watch to the manager", (t) => {
+    const early = lumine.workspace.buildTextEditor();
+    t.after(() => early.destroy());
+    mock.method(manager, "reattachEditor", async () => {});
+    const buffer = early.getBuffer();
+    const allowed = mock.method(buffer, "canMaterializeText", () => false);
+    const subscribe = mock.method(buffer, "onDidChangeText");
+    provider = new RefreshingProvider(manager, {}, "inlayHint");
+    const changed = mock.fn();
+    provider.onDidInvalidate(changed);
+    const refused = provider.captureEditor(early);
+    assert.equal(refused(), false);
+    allowed.mock.mockImplementation(() => true);
+    early.setText("eligible");
+    assert.equal(changed.mock.callCount(), 1);
+    assert.equal(refused(), false);
+    const current = provider.captureEditor(early);
+    assert.equal(current(), true);
+    assert.equal(subscribe.mock.callCount(), 1);
+    const stop = mock.method(subscribe.mock.calls[0].result, "dispose");
+    manager.watchEditor(early);
+    early.insertText("a");
+    assert.equal(stop.mock.callCount(), 1);
+    assert.equal(current(), true);
+    allowed.mock.mockImplementation(() => false);
+    early.insertText("b");
+    assert.equal(current(), false);
+    assert.equal(changed.mock.callCount(), 2);
+  });
+
+  it("keeps a local budget watch for editor shims until the provider is disposed", () => {
+    const { makeManager } = require("../../spec/helpers/refreshing-provider");
+    const { Emitter } = require("lumine");
+    const emitter = new Emitter();
+    let length = 1;
+    const buffer = {
+      getLength: () => length,
+      onDidChangeText: (fn) => emitter.on("change", fn),
+    };
+    const shim = { getBuffer: () => buffer };
+    provider = new RefreshingProvider(makeManager(null), {}, "semanticTokens");
+    const changed = mock.fn();
+    provider.onDidInvalidate(changed);
+    const small = provider.captureEditor(shim);
+    length = MIB + 1;
+    emitter.emit("change");
+    assert.equal(small(), false);
+    lumine.config.set(Budget.SETTING, 2);
+    assert.equal(changed.mock.callCount(), 2);
+    assert.equal(small(), false);
+    const recovered = provider.captureEditor(shim);
+    assert.equal(recovered(), true);
+    provider.dispose();
+    provider = null;
+    lumine.config.set(Budget.SETTING, 1);
+    emitter.emit("change");
+    assert.equal(recovered(), false);
+    assert.equal(changed.mock.callCount(), 2);
+    emitter.dispose();
+  });
+
+  it("retires every provider across a synchronous notebook budget round trip", (t) => {
+    const group = { transportBudget: { available: true } };
+    Budget.bindNotebookGroup(editor, group);
+    t.after(() => Budget.unbindNotebookGroup(editor, group));
+    const update = (available) => {
+      group.transportBudget.available = available;
+      manager.refreshDocumentAvailability(editor, { reattach: false });
+    };
+    provider = new RefreshingProvider(manager, {}, "inlayHint");
+    const other = new RefreshingProvider(manager, {}, "semanticTokens");
+    t.after(() => other.dispose());
+    const first = provider.captureEditor(editor);
+    const second = other.captureEditor(editor);
+    let restored;
+    provider.onDidInvalidate(() => {
+      if (group.transportBudget.available) {
+        assert.equal(second(), false, "Retire the old request before later subscribers run");
+        return;
+      }
+      update(true);
+      restored = other.captureEditor(editor);
+    });
+    update(false);
+    assert.equal(first(), false);
+    assert.equal(second(), false);
+    assert.equal(restored(), true);
+    update(true);
+    assert.equal(restored(), true);
+  });
+
+  it("watches growth after a path change recovers a rejected projection", () => {
+    mock.method(manager, "reattachEditor", async () => {});
+    provider = new RefreshingProvider(manager, {}, "semanticTokens");
+    const changed = mock.fn();
+    provider.onDidInvalidate(changed);
+    provider.captureEditor(editor);
+    assert.throws(() => Budget.assertTextBudget("x".repeat(MIB + 1), editor));
+    manager.refreshDocumentAvailability(editor);
+    editor.getBuffer().setPath(path.join(globalThis.createTempDirectory("ide-budget-"), "new.txt"));
+    const recovered = provider.captureEditor(editor);
+    assert.equal(recovered(), true);
+    mock.method(editor.getBuffer(), "canMaterializeText", () => false);
+    editor.insertText("x");
+    assert.equal(recovered(), false);
+    assert.equal(changed.mock.callCount(), 3);
+  });
 });

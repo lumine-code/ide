@@ -391,6 +391,25 @@ describe("diagnostics switch", () => {
     );
   });
 
+  it("keeps live diagnostics in place when a different feature is toggled", async () => {
+    push("broken");
+    await conditionPromise(() => messages.has(FILE));
+    const entries = mock.method(manager, "diagnosticEntries");
+    const announced = [];
+    manager.onDidChangeFeatures((event) => announced.push(Object.keys(event)));
+    try {
+      lumine.config.set("ide-a.features.inlayHints", false);
+      assert.deepEqual(announced, [["adapter"]]);
+      assert.equal(entries.mock.callCount(), 0);
+      assert.equal(messages.get(FILE)[0].excerpt, "broken");
+      lumine.config.set("ide-a.features.diagnostics", false, { scopeSelector: ".source.js" });
+      await conditionPromise(() => messages.get(FILE)?.length === 0);
+      assert.equal(entries.mock.callCount(), 1);
+    } finally {
+      lumine.config.unset("ide-a.features.inlayHints");
+    }
+  });
+
   it("clears and restores without restarting the server", async () => {
     push("broken");
     await conditionPromise(() => messages.has(FILE));
