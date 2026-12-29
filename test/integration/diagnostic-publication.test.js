@@ -323,6 +323,24 @@ describe("Diagnostic report publication", () => {
       assert.equal(events.length, 0);
     });
 
+    it("keeps a report retryable if the same projection expires during preparation", async () => {
+      const document = session.documents.get(C.uriKey(uri));
+      let current = true;
+      document.projection = { isCurrent: () => current };
+      const pending = publish(large());
+      await Promise.resolve();
+      current = false;
+      assert.equal(await pending, false);
+      assert.equal(events.length, 0);
+      const unchanged = { kind: "unchanged" };
+      assert.equal(session.cacheDiagnosticReport(uri, unchanged, 3, "static", "document"), false);
+      document.projection = { isCurrent: () => true };
+      assert.equal(session.diagnosticReportChanges(uri, unchanged, 3, "static", "document"), true);
+      assert.equal(await session.publishDiagnosticReport(uri, unchanged, 3), true);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].event.diagnostics.length, DOCUMENT_LIMIT);
+    });
+
     it("cancels pending work when its cached report is cleared", async () => {
       const pending = publish(large());
       session.clearDiagnosticReportsForUri(uri);

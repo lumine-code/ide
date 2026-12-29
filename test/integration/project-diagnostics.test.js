@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const { CompositeDisposable, Emitter, TextBuffer } = require("lumine");
 const ProjectDiagnostics = require("../../lib/diagnostics/project-diagnostics");
+const DocumentMap = require("../../lib/documents/document-map");
 const C = require("../../lib/protocol/converters");
 
 describe("manual project diagnostics", () => {
@@ -31,7 +32,7 @@ describe("manual project diagnostics", () => {
   });
   const publish = async (diagnostics = [], version = 1) => {
     const entry = { session, uri, diagnostics, version };
-    reports = [entry];
+    reports.set(C.uriKey(uri), entry);
     emitter.emit("diagnostics", entry);
     await Promise.resolve();
   };
@@ -52,11 +53,11 @@ describe("manual project diagnostics", () => {
       state: "running",
       documents: new Map([[C.uriKey(uri), { editor, version: 1 }]]),
     };
-    reports = [];
+    reports = new Map();
     enabled = true;
     manager = {
       adapters: new Map([[adapter.id, adapter]]),
-      allDiagnostics: () => reports,
+      diagnostics: new Map([[session, reports]]),
       featureEnabled: () => enabled,
       resolveUri: (value) => ({ kind: "file", path: C.uriToPath(value) }),
       onDidPublishDiagnostics: (fn) => emitter.on("diagnostics", fn),
@@ -115,6 +116,60 @@ describe("manual project diagnostics", () => {
     assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments, [[other], undefined]);
   });
 
+  it("does not revisit or republish a scan when live reports leave coverage unchanged", async () => {
+    const closed = message(path.resolve("scan-project", "closed.py"));
+    const findings = [message(filePath), closed, message(filePath)];
+    coordinator.setAllMessages(findings);
+    await publish();
+    assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], [closed]);
+    delegate.setAllMessages.mock.resetCalls();
+    const readKey = mock.method(coordinator, "messageKey");
+    await publish([{ message: "new report" }]);
+    await publish([]);
+    emitter.emit("features", { adapter: session.adapter });
+    await Promise.resolve();
+    assert.equal(delegate.setAllMessages.mock.callCount(), 0);
+    assert.equal(readKey.mock.callCount(), 0);
+
+    coordinator.setAllMessages(findings, { showProjectView: true });
+    assert.equal(delegate.setAllMessages.mock.callCount(), 1);
+    globalThis.assertCalledWith(delegate.setAllMessages, [closed], { showProjectView: true });
+    await publish([], 0);
+    assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments, [findings, undefined]);
+  });
+
+  it("does not replace the scan when only a file without findings gets coverage", async () => {
+    const closed = message(path.resolve("scan-project", "closed.py"));
+    coordinator.setAllMessages([closed]);
+    await publish();
+    assert.equal(delegate.setAllMessages.mock.callCount(), 1);
+    coordinator.setAllMessages([]);
+    await publish();
+    assert.equal(delegate.setAllMessages.mock.callCount(), 2);
+    assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments, [[], undefined]);
+  });
+
+  it("uses open document keys for a large workspace report and honors server aliases", async () => {
+    for (let index = 0; index < 1000; index++) {
+      const closed = C.pathToUri(path.resolve("scan-project", index + ".py"));
+      reports.set(C.uriKey(closed), { session, uri: closed, diagnostics: [] });
+    }
+    session.documents = new DocumentMap(true, session.documents);
+    coordinator.setAllMessages([message(filePath)]);
+    const get = mock.method(session.documents, "get");
+    await publish();
+    assert.equal(get.mock.callCount(), 1);
+    assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], []);
+
+    session.documents = new DocumentMap(false, session.documents);
+    reports.delete(C.uriKey(uri));
+    filePath = path.resolve("scan-project", "MAIN.py");
+    uri = C.pathToUri(filePath);
+    coordinator.setAllMessages([message(filePath)]);
+    await publish();
+    assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], []);
+  });
+
   it("keeps a report authoritative while an attached split survives its original editor", async () => {
     const findings = [message(filePath)];
     const original = editor;
@@ -136,7 +191,7 @@ describe("manual project diagnostics", () => {
   });
 
   it("does not yield to a malformed report", () => {
-    reports = [{ session, uri, version: 1 }];
+    reports.set(C.uriKey(uri), { session, uri, version: 1 });
     const findings = [message(filePath)];
     coordinator.setAllMessages(findings);
     assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], findings);
@@ -207,6 +262,11 @@ describe("manual project diagnostics", () => {
     coordinator.setAllMessages([first, third]);
     await publish();
     assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], [first]);
+    manager.resolveUri = () => ({ kind: "cell", notebookPath: filePath, cellIndex: 0 });
+    await publish();
+    assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], [third]);
+    await publish();
+    assert.equal(delegate.setAllMessages.mock.callCount(), 3);
   });
 
   const notebook = (cells) => {
@@ -231,6 +291,25 @@ describe("manual project diagnostics", () => {
     record.cells = [{ id: "markdown", kind: "markup", text: "heading" }, ...cells];
     coordinator.setAllMessages([message(filePath, 1)], undefined, new Map([[filePath, snapshot]]));
     assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], []);
+  });
+
+  it("rechecks a saved notebook when it opens without revisiting closed snapshots on every report", async () => {
+    const file = path.resolve("scan-project", "closed.ipynb");
+    const cells = [{ id: "one", kind: "code", text: "saved" }];
+    const check = mock.method(coordinator, "notebookSnapshotCurrent");
+    coordinator.setAllMessages(
+      [message(file, 1)],
+      undefined,
+      new Map([[file, notebookSource(cells)]]),
+    );
+    assert.equal(check.mock.callCount(), 1);
+    await publish();
+    assert.equal(check.mock.callCount(), 1);
+    const record = { filePath: file, cells: [{ ...cells[0], text: "modified" }] };
+    manager.notebookDocuments = { records: new Set([record]) };
+    await publish();
+    assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments, [[], undefined]);
+    assert.deepEqual(coordinator.getMessages(), []);
   });
 
   it("invalidates notebook findings on reorder without needing a live server", async () => {

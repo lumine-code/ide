@@ -181,6 +181,49 @@ describe("ide linter registry lifecycle", () => {
     main.manager.workspaceDocuments.unbind(enabledEditor);
   });
 
+  it("reprojects a notebook reorder once without publishing mixed cell positions or redundant clears", () => {
+    const filePath = path.resolve("reordered.ipynb");
+    const ids = ["a", "b", "c"];
+    const record = { filePath, cellIndexOf: (id) => ids.indexOf(id) };
+    const uris = ids.map((cellId) => {
+      const editor = { getRootScopeDescriptor: () => null };
+      const uri = converters.cellUri(filePath, cellId);
+      main.manager.workspaceDocuments.bind(editor, { editor, uri, cellId, record });
+      registrations.add(new Disposable(() => main.manager.workspaceDocuments.unbind(editor)));
+      return uri;
+    });
+    const adapter = registerAdapter(adapterFor("reordered"));
+    const service = registry();
+    connect(service);
+    const delegate = service.delegates[0];
+    publish(adapter, "first", uris[0], 5);
+    publish(adapter, "second", uris[1], 2);
+    const snapshot = () => {
+      const [, messages, { omittedCount }] = delegate.setMessages.mock.calls.at(-1).arguments;
+      return { cells: messages.map(({ location }) => location.cell), omittedCount };
+    };
+    const replay = () =>
+      main.manager.republishStoredDiagnostics(
+        sessions.get(adapter),
+        uris.map((uri) => converters.uriKey(uri)),
+      );
+    assert.deepEqual(snapshot(), { cells: [1, 2], omittedCount: 7 });
+    publish(adapter, null, uris[2]);
+    replay();
+    assert.equal(delegate.setMessages.mock.callCount(), 2);
+    ids.splice(0, 2, "b", "a");
+    replay();
+    assert.equal(delegate.setMessages.mock.callCount(), 3);
+    assert.deepEqual(snapshot(), { cells: [2, 1], omittedCount: 7 });
+    publish(adapter, null, uris[1]);
+    assert.deepEqual(snapshot(), { cells: [2], omittedCount: 5 });
+    publish(adapter, null, uris[0]);
+    publish(adapter, null, uris[0]);
+    assert.equal(delegate.setMessages.mock.callCount(), 5);
+    assert.deepEqual(snapshot(), { cells: [], omittedCount: 0 });
+    assert.equal(main.linterBridge.notebookBuckets.has(adapter.id), false);
+  });
+
   it("reconnects a registry with current snapshots after diagnostics changed while disconnected", () => {
     const adapter = registerAdapter(adapterFor("reconnected"));
     const previous = registry();
@@ -197,6 +240,34 @@ describe("ide linter registry lifecycle", () => {
     assert.equal(next.register.mock.callCount(), 1);
     const messages = next.delegates[0].setMessages.mock.calls.at(-1).arguments[1];
     assert.equal(messages[0].excerpt, "while disconnected");
+  });
+
+  it("keeps a newer cell report published while checking feature availability", () => {
+    const filePath = path.resolve("reentrant.ipynb");
+    const cellId = "one";
+    const uri = converters.cellUri(filePath, cellId);
+    const editor = { getRootScopeDescriptor: () => null };
+    const record = { filePath, cellIndexOf: () => 0 };
+    main.manager.workspaceDocuments.bind(editor, { editor, uri, cellId, record });
+    registrations.add(new Disposable(() => main.manager.workspaceDocuments.unbind(editor)));
+    let replaced = false;
+    const adapter = registerAdapter(
+      adapterFor("reentrant", {
+        isFeatureAvailable(feature) {
+          if (feature === "diagnostics" && !replaced) {
+            replaced = true;
+            publish(adapter, "replacement", uri);
+          }
+          return true;
+        },
+      }),
+    );
+    const service = registry();
+    connect(service);
+    publish(adapter, "obsolete", uri);
+    const delegate = service.delegates[0];
+    assert.equal(delegate.setMessages.mock.callCount(), 1);
+    assert.equal(delegate.setMessages.mock.calls[0].arguments[1][0].excerpt, "replacement");
   });
 
   it("does not let a replaced registry's disposable detach the current service", () => {

@@ -5,6 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const LanguageServerManager = require("../../lib/language-server-manager");
+const LinterBridge = require("../../lib/diagnostics/linter-bridge");
 const NotebookDocuments = require("../../lib/notebooks/notebook-documents");
 const ServerSession = require("../../lib/server-session");
 const { RUFF_SYNC, BASEDPYRIGHT_SYNC } = require("../../spec/helpers/notebook-selectors");
@@ -726,6 +727,55 @@ describe("NotebookDocuments against a fake server", () => {
       true,
     );
     subscription.dispose();
+  });
+
+  it("publishes the final diagnostic cell numbers once for each markup or code splice", async (t) => {
+    registerFakeAdapter({ capabilities: { notebookDocumentSync: RUFF_SYNC } });
+    const cells = ["a", "b", "c", "d"].map((id) => ({
+      id,
+      kind: "code",
+      editor: buildCellEditor(id),
+    }));
+    const bridge = notebooks.open({ filePath: notebookPath, cells });
+    await bridge.attached;
+    const reports = [];
+    const linter = new LinterBridge(manager, () => ({
+      setMessages(_file, messages) {
+        reports.push(messages.map(({ excerpt, location }) => `${excerpt}:${location.cell}`));
+      },
+      dispose() {},
+    }));
+    t.after(() => linter.dispose());
+    const session = theSession();
+    for (const { id } of cells) {
+      manager.publishDiagnostics(session, {
+        uri: bridge.uriForCell(id),
+        diagnostics: [
+          {
+            range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+            message: id,
+          },
+        ],
+      });
+    }
+    const original = ["a:1", "b:2", "c:3", "d:4"];
+    assert.deepEqual(reports.at(-1), original);
+    reports.length = 0;
+    const markdown = { id: "markdown", kind: "markup", text: "# Heading" };
+    await bridge.updateCells([markdown, ...cells]);
+    assert.deepEqual(reports.splice(0), [["a:2", "b:3", "c:4", "d:5"]]);
+    await bridge.updateCells(cells);
+    assert.deepEqual(reports.splice(0), [original]);
+    assert.equal((await ofMethod("notebookDocument/didChange")).length, 0);
+    assert.equal([...notebooks.records][0].version, 1);
+    await bridge.updateCells(cells.slice(1));
+    assert.deepEqual(reports.splice(0), [["b:1", "c:2", "d:3"]]);
+    await bridge.updateCells(cells.slice(3));
+    assert.deepEqual(reports, [["d:1"]]);
+    assert.deepEqual(
+      [...linter.owners.get(session.adapter).keys()],
+      [C.uriKey(bridge.uriForCell("d"))],
+    );
   });
 
   it("versions one logical structure change once across two server projections", async () => {

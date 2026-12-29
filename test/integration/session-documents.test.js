@@ -366,6 +366,103 @@ describe("session document ownership", () => {
     assert.equal(readSplit.mock.callCount(), 0);
   });
 
+  it("observes edits once per buffer across splits, ownership changes and alias handoffs", async (t) => {
+    const split = editor.copy();
+    const second = editor.copy();
+    const alias = buildEditor();
+    editors.push(split, second);
+    const buffer = editor.getBuffer();
+    // Keep the emitter alive to distinguish session teardown from buffer destruction.
+    buffer.retain();
+    t.after(() => buffer.release());
+    const subscribe = mock.method(buffer, "onDidChangeText");
+    const watchAlias = mock.method(alias.getBuffer(), "onDidChangeText");
+    for (const item of [editor, split, second, alias]) await documents.openEditor(item);
+    assert.equal(subscribe.mock.callCount(), 1);
+    assert.equal(watchAlias.mock.callCount(), 1);
+    const dispose = mock.method(subscribe.mock.calls[0].result, "dispose");
+    editor.destroy();
+    assert.equal(dispose.mock.callCount(), 0);
+    second.insertText("1");
+    const document = documents.items.get(uri);
+    await documents.waitForDocumentSync(document);
+    assert.ok(document.editor.getBuffer() === buffer, "The edited alias should own the document");
+    assert.deepEqual(messages("textDocument/didChange")[0][1].contentChanges, [
+      { text: second.getText() },
+    ]);
+    document.editor.destroy();
+    assert.equal(dispose.mock.callCount(), 0);
+    const remaining = split.isDestroyed() ? second : split;
+    remaining.insertText("2");
+    assert.equal(messages("textDocument/didChange").length, 2);
+    assert.equal(messages("textDocument/didChange")[1][1].contentChanges[0].text, "2");
+    remaining.destroy();
+    assert.equal(dispose.mock.callCount(), 1);
+    await documents.waitForDocumentSync(document);
+    assert.ok(document.editor === alias, "The remaining buffer should own the document");
+    assert.deepEqual(messages("textDocument/didChange").at(-1)[1].contentChanges, [
+      { text: "alpha" },
+    ]);
+  });
+
+  it("avoids reading inserted text for a queued change replaced by a projection", async () => {
+    session.adapter.getDocumentProjection = () => ({ text: "masked", isCurrent: () => true });
+    await documents.openEditor(editor);
+    const document = documents.items.get(uri);
+    const inserted = TextBuffer.createTextSnapshot("secret".repeat(65536));
+    const read = mock.fn(() => inserted.toString());
+    documents.changeDocument(document, {
+      changes: [
+        {
+          ...changes.changes[0],
+          newTextSource: { length: inserted.length, toString: read },
+          get newText() {
+            return read();
+          },
+        },
+      ],
+    });
+    await documents.waitForDocumentSync(document);
+    assert.equal(read.mock.callCount(), 0);
+    assert.deepEqual(messages("textDocument/didChange")[0][1].contentChanges, [{ text: "masked" }]);
+  });
+
+  it("synchronizes only the latest source when a transform triggers another edit", async () => {
+    session.adapter.transformDocumentText = (text) => {
+      if (text === "middle") editor.setText("final");
+      return text.toUpperCase();
+    };
+    await documents.openEditor(editor);
+    editor.setText("middle");
+    await documents.waitForDocumentSync(documents.items.get(uri));
+    assert.deepEqual(messages("textDocument/didChange"), [
+      [
+        "textDocument/didChange",
+        { textDocument: { uri, version: 3 }, contentChanges: [{ text: "FINAL" }] },
+      ],
+    ]);
+  });
+
+  for (const phase of ["open", "save"]) {
+    it(`does not send a late ${phase} when a transform closes its editor`, async () => {
+      let closing = phase === "open";
+      session.adapter.transformDocumentText = (text) => {
+        if (closing) editor.destroy();
+        return text;
+      };
+      await documents.openEditor(editor);
+      if (phase === "save") {
+        closing = true;
+        await documents.saveDocument(documents.items.get(uri), { includeText: true });
+      }
+      assert.equal(documents.items.size, 0);
+      assert.deepEqual(
+        globalThis.callArgs(session.connection.notify).map(([method]) => method),
+        phase === "open" ? [] : ["textDocument/didOpen", "textDocument/didClose"],
+      );
+    });
+  }
+
   function diagnosticSession() {
     const manager = new LanguageServerManager();
     mock.method(manager, "uriForEditor", () => uri);
@@ -389,6 +486,35 @@ describe("session document ownership", () => {
     message: "finding",
     range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
   };
+
+  it("fingerprints diagnostic registrations only when retaining definitions", () => {
+    const owner = diagnosticSession();
+    const serialize = mock.fn(() => ({ identifier: "dynamic" }));
+    const registration = {
+      id: "sample",
+      method: "textDocument/diagnostic",
+      registerOptions: { identifier: "dynamic", toJSON: serialize },
+    };
+    const registrations = new Map([[registration.id, registration]]);
+    owner.manager.dynamicCapabilities.set(owner, registrations);
+    try {
+      assert.equal(owner.supports("textDocument/diagnostic", editor), true);
+      assert.equal(owner.supportsWorkspaceDiagnostics(), false);
+      assert.equal(serialize.mock.callCount(), 0);
+      owner.rememberDiagnosticProviders(owner.diagnosticProviders(editor));
+      owner.rememberDiagnosticProviders(owner.diagnosticProviders(editor));
+      assert.equal(serialize.mock.callCount(), 1);
+      assert.equal(
+        owner.diagnosticProviderDefinitions.get("dynamic:sample"),
+        '{"identifier":"dynamic"}',
+      );
+      registrations.clear();
+      owner.capabilities.diagnosticProvider = false;
+      assert.equal(owner.supports("textDocument/diagnostic", editor), false);
+    } finally {
+      disposeDiagnosticSession(owner);
+    }
+  });
 
   it("pulls fresh diagnostics for an equal-text alias while retaining split and workspace IDs", async () => {
     const alias = buildEditor();

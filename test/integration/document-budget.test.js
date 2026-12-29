@@ -318,6 +318,37 @@ describe("language-server document allocation budgets", () => {
     assert.deepEqual(changes[0][1].contentChanges, [{ text: "zb".repeat(5000) }]);
   });
 
+  it("bounds queued insertions across transactions and resumes incremental sync", async () => {
+    session.adapter.getDocumentProjection = (item) => {
+      const source = item.getText();
+      return { isIdentity: true, source, text: source, isCurrent: () => true };
+    };
+    await documents.openEditor(editor);
+    const length = MIB / 2 + 1;
+    editor.setText("x".repeat(length));
+    editor.setText("y".repeat(length));
+    await waitForSync();
+    const changes = messages("textDocument/didChange");
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0][1].textDocument.version, 3);
+    assert.equal(changes[0][1].contentChanges.length, 1);
+    assert.equal(changes[0][1].contentChanges[0].range, undefined);
+    assert.ok(changes[0][1].contentChanges[0].text === editor.getText(), "Latest full text");
+
+    editor.setTextInBufferRange(
+      [
+        [0, 0],
+        [0, 1],
+      ],
+      "z",
+    );
+    await waitForSync();
+    const latest = messages("textDocument/didChange").at(-1)[1];
+    assert.equal(latest.textDocument.version, 4);
+    assert.equal(latest.contentChanges[0].rangeLength, 1);
+    assert.equal(latest.contentChanges[0].text, "z");
+  });
+
   it("keeps the runtime string limit even when the soft budget is raised", () => {
     lumine.config.set(Budget.SETTING, 4096);
     const shim = {

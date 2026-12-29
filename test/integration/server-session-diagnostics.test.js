@@ -8,6 +8,70 @@ const { useServerFixture, receivedMessages } = require("../../spec/helpers/serve
 
 const fixture = useServerFixture();
 
+it("keeps the previous diagnostics while a replacement projection is pending", async () => {
+  const file = path.join(fixture.tempDir, "example.js");
+  fs.writeFileSync(file, "bad()");
+  const uri = C.pathToUri(file);
+  const requested = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let expired = false;
+  const session = await fixture.startSession(
+    { capabilities: { textDocumentSync: 2 } },
+    {
+      async getDocumentProjection(editor) {
+        const revision = editor.getBuffer().getTextRevision();
+        const text = editor.getText();
+        if (text === "new()") {
+          requested.resolve();
+          await release.promise;
+        }
+        return {
+          text,
+          isCurrent: () => !expired && editor.getBuffer().getTextRevision() === revision,
+          fromServerRange: (range) => range,
+        };
+      },
+    },
+  );
+  const editor = await lumine.workspace.open(file);
+  await session.openEditor(editor);
+  const document = session.documents.get(uri);
+  const { manager } = fixture;
+  const reports = [];
+  manager.onDidPublishDiagnostics(({ diagnostics }) =>
+    reports.push(diagnostics.map(({ message }) => message)),
+  );
+  const push = (message) =>
+    manager.publishDiagnostics(session, {
+      uri,
+      diagnostics: message
+        ? [{ message, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } } }]
+        : [],
+    });
+  assert.equal(push("accepted"), true);
+  editor.setText("new()");
+  try {
+    await requested.promise;
+    assert.equal(push("obsolete"), false);
+    assert.deepEqual(reports, [["accepted"]]);
+    assert.equal(manager.diagnosticsFor(session, uri)[0].message, "accepted");
+    const raw = session.diagnosticReports.get(C.uriKey(uri)).sources.get("push").push;
+    assert.equal(raw.items[0].message, "accepted");
+  } finally {
+    release.resolve();
+  }
+  await session.waitForDocumentSync(document);
+  assert.equal(push("new"), true);
+  session.adapter.transformDiagnostics = (items) => {
+    expired = true;
+    return items;
+  };
+  assert.equal(push("expired during transform"), false);
+  assert.equal(manager.diagnosticsFor(session, uri)[0].message, "new");
+  assert.equal(push(null), true);
+  assert.deepEqual(reports, [["accepted"], ["new"], []]);
+});
+
 it("pulls, refreshes, and clears diagnostics for a pull-only server", async () => {
   const filePath = path.join(fixture.tempDir, "diagnostic.js");
   const uri = require("url").pathToFileURL(filePath).href;
