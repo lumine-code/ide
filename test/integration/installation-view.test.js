@@ -203,6 +203,36 @@ describe("installation notifications across package lifetimes", () => {
     return { entered, release, cleaned: () => !fs.existsSync(stage) };
   };
 
+  it("links each installation or update result to its own temporary progress", async (t) => {
+    const id = "notification-lifetime-test";
+    t.mock.method(managed, "install", async () => ({ version: "1.0.0" }));
+    t.mock.method(managed, "update", async () => ({ version: "1.0.0", upToDate: true }));
+    const offset = lumine.notifications.getNotifications().length;
+    await main.installServer(id);
+    await main.updateServer(id);
+    managed.update.mock.mockImplementation(async () => {
+      throw new Error("Download failed");
+    });
+    await assert.rejects(main.updateServer(id), /Download failed/);
+    const notices = lumine.notifications
+      .getNotifications()
+      .slice(offset)
+      .filter((notice) => notice.getMessage().includes(id));
+    assert.equal(notices.length, 6);
+    const sequences = new Set();
+    for (const index of [0, 2, 4]) {
+      const progress = notices[index];
+      const result = notices[index + 1];
+      const { sequence } = progress.getOptions();
+      assert.equal(typeof sequence, "symbol");
+      assert.equal(result.getOptions().sequence, sequence);
+      assert.equal(progress.isDismissed(), true);
+      assert.equal(result.isDismissed(), false);
+      sequences.add(sequence);
+    }
+    assert.equal(sequences.size, 3);
+  });
+
   it("does not report success or failure when the caller cancels installation", async () => {
     const gate = installWithGate();
     const success = mock.method(lumine.notifications, "addSuccess", () => {});

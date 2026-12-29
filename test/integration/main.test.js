@@ -835,7 +835,7 @@ describe("ide package", () => {
     assert.equal(oldSignal.entries()[0].title, "Unpacking Test Server");
     finish({ version: "1.0.0" });
     await work;
-    globalThis.assertCalledWith(report, "Test Server", { version: "1.0.0" });
+    globalThis.assertCalledWith(report, "Test Server", { version: "1.0.0" }, undefined);
     assert.equal(following.dispose.mock.callCount(), 1);
     assert.equal(oldSignal.providers.size, 0);
     oldRegistration.dispose();
