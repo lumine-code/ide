@@ -944,6 +944,121 @@ describe("CompletionProvider duplicate server data", () => {
   });
 });
 
+describe("CompletionProvider member previews", () => {
+  async function setup(t, { prefix = "math.", legacy = false } = {}) {
+    const grammar = await lumine.packages.activatePackage("language-text");
+    await grammar.resourceLoadPromise;
+    const directory = globalThis.createTempDirectory("ide-member-");
+    const editor = await lumine.workspace.open(path.join(directory, "source.txt"));
+    t.after(() => editor.destroy());
+    editor.setText(`# 😀\r\n${prefix} + 1\r\n`);
+    editor.setCursorBufferPosition([1, prefix.length]);
+    const session = sessionWith(() =>
+      session.requests.length === 1
+        ? {
+            isIncomplete: true,
+            items: [
+              { label: "sqrt" },
+              { label: "sin", command: { command: "server.run", title: "Run" } },
+            ],
+          }
+        : { items: [{ label: "sqrt", detail: "fresh" }] },
+    );
+    const manager = managerWith(session);
+    const uri = manager.uriForEditor(editor);
+    const document = { editor };
+    session.documents = new Map([[uri, document]]);
+    const provider = new CompletionProvider(manager);
+    t.after(() => provider.dispose());
+    const refine = t.mock.fn();
+    const complete = (word, refineSuggestions = legacy ? undefined : refine) =>
+      provider.getSuggestions({
+        editor,
+        bufferPosition: editor.getCursorBufferPosition(),
+        prefix: word,
+        activatedManually: word === "",
+        triggerKind: 1,
+        refineSuggestions,
+      });
+    const original = await complete("");
+    editor.insertText("sqr");
+    return { editor, provider, session, uri, document, original, refine, complete };
+  }
+
+  it("previews only ordinary words of the current server and still requests fresh results", async (t) => {
+    const { session, complete, original, document, uri, provider } = await setup(t);
+    const order = [];
+    let owns;
+    const results = await complete("sqr", (accepts) => {
+      owns = accepts;
+      order.push(session.requests.length);
+    });
+    assert.deepEqual(order, [1]);
+    assert.equal(session.requests.length, 2);
+    assert.deepEqual(session.requests[1].params.context, { triggerKind: 3 });
+    assert.deepEqual(session.requests[1].params.position, { line: 1, character: 8 });
+    assert.equal(results[0].leftLabel, "fresh");
+    const command = original.find((row) => row.text === "sin");
+    const word = original.find((row) => row.text === "sqrt");
+    assert.equal(owns(command), false);
+    assert.equal(owns(word), true);
+    assert.equal(owns({ ...word, _lspSession: {} }), false);
+    assert.equal(owns(results[0]), true);
+    session.documents.set(uri, { editor: document.editor });
+    assert.equal(owns(results[0]), false);
+    session.documents.set(uri, document);
+    session.state = "stopped";
+    assert.equal(owns(results[0]), false);
+    session.state = "running";
+    provider.dispose();
+    assert.equal(owns(results[0]), false);
+  });
+
+  for (const change of ["receiver", "suffix", "inserted text", "document", "alias", "non-member"]) {
+    it(`requests fresh results without a preview for a changed ${change}`, async (t) => {
+      const { editor, document, session, uri, complete, refine } = await setup(
+        t,
+        change === "non-member" ? { prefix: "let  " } : {},
+      );
+      if (change === "document") session.documents.set(uri, { editor });
+      if (change === "alias") {
+        const alias = lumine.workspace.buildTextEditor();
+        t.after(() => alias.destroy());
+        alias.setText(editor.getText());
+        document.editor = alias;
+      }
+      const column = { receiver: 0, suffix: 11, "inserted text": 6 }[change];
+      if (column != null)
+        editor.setTextInBufferRange(
+          [
+            [1, column],
+            [1, column + 1],
+          ],
+          "x",
+        );
+      const results = await complete("sqr");
+      assert.equal(refine.mock.callCount(), 0);
+      assert.equal(session.requests.length, 2);
+      assert.equal(results[0].leftLabel, "fresh");
+    });
+  }
+
+  it("still refreshes incomplete results for a consumer without the preview callback", async (t) => {
+    const { session, complete } = await setup(t, { legacy: true });
+    const results = await complete("sqr");
+    assert.equal(results[0].leftLabel, "fresh");
+    assert.equal(session.requests.length, 2);
+    assert.deepEqual(session.requests[1].params.context, { triggerKind: 3 });
+  });
+
+  it("does not start an RPC if showing the preview synchronously disposes the provider", async (t) => {
+    const { provider, complete, session } = await setup(t);
+    assert.deepEqual(await complete("sqr", () => provider.dispose()), []);
+    assert.equal(session.requests.length, 1);
+    assert.equal(provider.cache, null);
+  });
+});
+
 describe("CompletionProvider caching", () => {
   it("retains resolved documentation and the original row label when an identity cache is renewed", async () => {
     let source = "co";
