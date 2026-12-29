@@ -124,6 +124,100 @@ describe("managed installation view", () => {
     assert.equal(info.mock.callCount(), 0);
   });
 
+  it("updates progress without probing the disk or publishing duplicate rows", async (t) => {
+    for (let index = 0; index < 19; index++)
+      manager.registerAdapter({ ...adapter, id: `other-${index}`, displayName: `Other ${index}` });
+    await show();
+    const read = t.mock.method(managed.store, "read");
+    const publish = t.mock.method(view.list, "setItems");
+    for (const status of ["checking", "downloading", "downloading", "installing"])
+      managed.setInstallationStatus(adapter.id, status);
+    const during = [read.mock.callCount(), publish.mock.callCount()];
+    const selected = view.list.getItems().find((item) => item.id === adapter.id);
+    assert.equal(selected.state, "installing");
+    managed.setInstallationStatus(adapter.id, null);
+    assert.deepEqual([during, read.mock.callCount(), publish.mock.callCount()], [[0, 3], 1, 4]);
+    assert.equal(view.list.getItems().find((item) => item.id === adapter.id).state, null);
+  });
+
+  it("keeps an absent server installable throughout staging instead of showing a lock error", async () => {
+    await managed.uninstall(adapter.id);
+    await show();
+    const snapshots = [];
+    const observe = view.list.onDidChangeItems(({ items }) => {
+      snapshots.push([items[0].state, items[0].detail]);
+    });
+    try {
+      await view.list.runAction("ide:install-server");
+    } finally {
+      observe.dispose();
+    }
+    assert.ok(snapshots.some(([state]) => state === "downloading"));
+    assert.ok(snapshots.every(([, detail]) => !detail.includes("requires recovery")));
+    assert.deepEqual(snapshots.at(-1), [null, "1.0.0 · installed"]);
+  });
+
+  it("rebinds other rows when a different adapter replaces a registration", async () => {
+    const other = { ...adapter, id: "another", displayName: "Another" };
+    manager.registerAdapter(other);
+    await show();
+    await manager.unregisterAdapter(other);
+    const replacement = { ...other, displayName: "New" };
+    manager.registerAdapter(replacement);
+    managed.setInstallationStatus(adapter.id, "checking");
+    const row = view.list.getItems().find((item) => item.id === replacement.id);
+    assert.ok(row.entry.adapter === replacement, "Actions must use the current adapter");
+    assert.equal(row.label, "New");
+  });
+
+  it("can open during staging and follow an external install failure without a false recovery warning", async () => {
+    await managed.uninstall(adapter.id);
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    adapter.installServer = async () => {
+      entered.resolve();
+      return release.promise;
+    };
+    const installing = managed.install(adapter.id);
+    await entered.promise;
+    let staging;
+    try {
+      await show();
+      staging = view.list.getItems()[0];
+    } finally {
+      release.reject(new Error("download failed"));
+      await assert.rejects(installing, /download failed/);
+    }
+    const failed = view.list.getItems()[0];
+    assert.deepEqual([staging.state, failed.state], ["downloading", "failed"]);
+    for (const row of [staging, failed]) {
+      assert.equal(row.entry.broken, undefined);
+      assert.match(row.detail, /not installed/);
+    }
+  });
+
+  it("cancels a version lookup on close and keeps the new opening intact", async (t) => {
+    await show();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    adapter.latestServerVersion = async ({ signal }) => {
+      entered.resolve(signal);
+      return release.promise;
+    };
+    const checking = view.checkForUpdates();
+    const signal = await entered.promise;
+    view.listHost.hide();
+    await view.listHost.show({ query: "View" });
+    const publish = t.mock.method(view.list, "setItems");
+    release.resolve("2.0.0");
+    await checking;
+    assert.ok(signal.aborted);
+    assert.equal(publish.mock.callCount(), 0);
+    assert.equal(view.list.getQuery(), "View");
+    assert.equal(view.list.getInfoMessage(), null);
+    assert.equal(view.list.getItems()[0].entry.available, "1.0.0");
+  });
+
   it("does not report or render a removal failure after its list is destroyed", async () => {
     await show();
     const release = Promise.withResolvers();

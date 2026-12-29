@@ -141,6 +141,40 @@ describe("ide status-bar item", () => {
     assert.equal(view.label.textContent, "IDE (1)");
   });
 
+  it("coalesces a restart without replacing unchanged status text", (t) => {
+    const session = stubSession("running");
+    addSession(session);
+    const observer = new MutationObserver(() => {});
+    t.after(() => observer.disconnect());
+    const options = { attributes: true, childList: true, characterData: true, subtree: true };
+    observer.observe(view.element, options);
+    observer.observe(view.tooltipContent, options);
+    const writes = new Set();
+    for (const state of ["stopping", "starting", "running"]) {
+      session.state = state;
+      main.manager.didChangeSession(session);
+      writes.add(view.updateSubscription);
+    }
+    flush();
+    assert.deepEqual([writes.size, observer.takeRecords().length], [1, 0]);
+  });
+
+  it("skips session work while disabled and shows the latest count on enable", (t) => {
+    lumine.config.set("ide.statusBar.enabled", false);
+    main.consumeStatusBar(windowService(fakeStatusBar()));
+    view = main.serverStatus;
+    assert.equal(view.element.style.display, "none");
+    const render = t.mock.method(view, "render");
+    addSession(stubSession("failed"));
+    addSession(stubSession("running", "other"));
+    assert.equal(render.mock.callCount(), 0);
+    lumine.config.set("ide.statusBar.enabled", true);
+    flush();
+    assert.equal(view.label.textContent, "IDE (2)");
+    assert.equal(view.failed.textContent, "1");
+    assert.equal(view.element.style.display, "");
+  });
+
   it("counts every server, not just the first per adapter", () => {
     addSession(stubSession("running", "zeta"));
     addSession(stubSession("failed", "alpha"));

@@ -120,6 +120,17 @@ describe("ide session menu", () => {
     assert.equal(item.detail, "Roots (2) · /project, /work/tools");
   });
 
+  it("collects each server's first route without rescanning all routes per row", (t) => {
+    for (let index = 0; index < 24; index++)
+      publishSession(main.manager, stubSession("running", `server-${index}`));
+    const scan = t.mock.method(main.manager, "keysFor");
+    const rows = menu.serverItems();
+    assert.equal(rows.length, 24);
+    for (const row of rows)
+      assert.ok(main.manager.sessions.get(row.id) === row.session, "The row names a live route");
+    assert.equal(scan.mock.callCount(), 0);
+  });
+
   it("shows the whole project for a workspace-scoped server", () => {
     const session = stubSession("running", "wide", "/project");
     session.adapter.sessionScope = "workspace";
@@ -403,6 +414,50 @@ describe("ide session menu", () => {
         ["running", "starting"],
       );
       assert.equal(menu.serverList.getSelectedItem().session, replacement);
+    });
+
+    it("publishes only the final session snapshot and skips unchanged rows", async (t) => {
+      await menu.serverList.selectIndex(1);
+      const publish = t.mock.method(menu.serverList, "setItems");
+      for (const state of ["stopping", "starting", "running"]) {
+        second.state = state;
+        main.manager.didChangeSession(second);
+      }
+      lumine.views.performDocumentUpdate();
+      const unchanged = publish.mock.callCount();
+      const replacement = stubSession("running", "zeta");
+      publishSession(main.manager, replacement);
+      main.manager.didChangeSession(replacement);
+      lumine.views.performDocumentUpdate();
+      assert.deepEqual([unchanged, publish.mock.callCount()], [0, 1]);
+      assert.ok(menu.serverList.getSelectedItem().session === replacement, "Use the new session");
+    });
+
+    it("resolves the selected server again for a command before the pending refresh", async (t) => {
+      await menu.serverList.selectIndex(1);
+      const replacement = stubSession("running", "zeta");
+      publishSession(main.manager, replacement);
+      const stop = t.mock.method(main.manager, "disconnect", async () => {});
+      await menu.serverList.runAction("ide:stop-server");
+      assert.ok(stop.mock.calls[0]?.arguments[0] === replacement, "Stop the current server");
+    });
+
+    it("keeps a manually scrolled server list in place during a passive update", async () => {
+      globalThis.attachToDOM(lumine.workspace.getElement());
+      for (let index = 0; index < 24; index++)
+        publishSession(main.manager, stubSession("running", `server-${index}`));
+      const list = menu.serverList;
+      const scroller = list.getElement().querySelector('ol[role="listbox"]');
+      scroller.style.cssText = "height: 100px; max-height: 100px; overflow-y: auto";
+      await menu.refresh();
+      await list.selectIndex(0);
+      scroller.scrollTop = 300;
+      const top = scroller.scrollTop;
+      assert.ok(top > 0, "The list must overflow");
+      first.state = "starting";
+      await menu.refresh();
+      assert.equal(list.getSelectedItem().state, "starting");
+      assert.equal(scroller.scrollTop, top);
     });
 
     it("leaves a hidden list alone, so reopening it is what rebuilds the rows", async () => {

@@ -153,6 +153,25 @@ describe("Language server activity", () => {
     assert.equal(signal.entries().length, 1);
   });
 
+  it("only updates visible progress when the rounded title or clickability changes", (t) => {
+    const task = activity.begin(session, "a", { title: "Indexing", percentage: 10 });
+    const [provider] = signal.providers;
+    const changed = t.mock.method(provider, "changeTitle");
+    for (let i = 0; i < 40; ++i) task.update({ percentage: 10 + i / 100 });
+    assert.equal(changed.mock.callCount(), 0);
+    task.update({ percentage: 10.6 });
+    assert.equal(signal.titles[0], "Test Server: Indexing — 11%");
+    task.update({ cancellable: true, cancel: () => assert.fail("outdated cancellation") });
+    const click = signal.entries()[0].options.onDidClick;
+    const cancel = t.mock.fn();
+    task.update({ cancel });
+    assert.equal(changed.mock.callCount(), 2);
+    click();
+    assert.equal(cancel.mock.callCount(), 1);
+    task.dispose();
+    assert.equal(changed.mock.callCount(), 3);
+  });
+
   it("explains cancellation only while it is available and omits it from history", () => {
     const task = activity.begin(session, "a", {
       title: "Indexing",
