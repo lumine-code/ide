@@ -718,42 +718,46 @@ describe("AST document projections", () => {
     const requests = (method) => globalThis.callArgs(wire).filter((args) => args[0] === method);
     return { provider, item, items, complete, append, requests };
   }
+  async function memberFixture(t, masked = false) {
+    editor.setText((masked ? "%pwd" : "import math") + "\nvalue = math.");
+    editor.moveToBottom();
+    await editor.whenGrammarSettled();
+    const prepare = t.mock.fn(() => ({
+      detailsAreInformational: true,
+      refine: (prefix) => [{ label: "sqrt", data: { prefix } }],
+    }));
+    await start({ prepareMemberCompletions: prepare });
+    session.capabilities.completionProvider = { resolveProvider: true };
+    await session.openEditor(editor);
+    t.mock.method(manager, "sessionsForEditor", () => [session]);
+    t.mock.method(manager, "sessionsForEditorWhenReady", () => [session]);
+    const original = session.connection.request.bind(session.connection);
+    const wire = [];
+    t.mock.method(session.connection, "request", async (method, params, options) => {
+      if (method === "textDocument/completion") {
+        wire.push(params);
+        return { isIncomplete: true, items: [{ label: "sqrt" }] };
+      }
+      if (method === "completionItem/resolve") {
+        wire.push(params);
+        return { ...params, documentation: "Current documentation" };
+      }
+      return original(method, params, options);
+    });
+    const provider = new CompletionProvider(manager);
+    t.after(() => provider.dispose());
+    const complete = (prefix) =>
+      provider.getSuggestions({
+        editor,
+        prefix,
+        bufferPosition: editor.getCursorBufferPosition(),
+      });
+    const [old] = await complete("");
+    return { provider, complete, old, prepare, wire };
+  }
   for (const masked of [false, true]) {
     it(`uses the current projection for ${masked ? "transformed" : "identity"} member completions`, async (t) => {
-      editor.setText((masked ? "%pwd" : "import math") + "\nvalue = math.");
-      editor.moveToBottom();
-      await editor.whenGrammarSettled();
-      const prepare = t.mock.fn(() => ({
-        detailsAreInformational: true,
-        refine: (prefix) => [{ label: "sqrt", data: { prefix } }],
-      }));
-      await start({ prepareMemberCompletions: prepare });
-      session.capabilities.completionProvider = { resolveProvider: true };
-      await session.openEditor(editor);
-      t.mock.method(manager, "sessionsForEditor", () => [session]);
-      t.mock.method(manager, "sessionsForEditorWhenReady", () => [session]);
-      const original = session.connection.request.bind(session.connection);
-      const wire = [];
-      t.mock.method(session.connection, "request", async (method, params, options) => {
-        if (method === "textDocument/completion") {
-          wire.push(params);
-          return { isIncomplete: true, items: [{ label: "sqrt" }] };
-        }
-        if (method === "completionItem/resolve") {
-          wire.push(params);
-          return { ...params, documentation: "Current documentation" };
-        }
-        return original(method, params, options);
-      });
-      const provider = new CompletionProvider(manager);
-      t.after(() => provider.dispose());
-      const complete = (prefix) =>
-        provider.getSuggestions({
-          editor,
-          prefix,
-          bufferPosition: editor.getCursorBufferPosition(),
-        });
-      const [old] = await complete("");
+      const { provider, complete, old, prepare, wire } = await memberFixture(t, masked);
       editor.insertText("sqr");
       const remember = t.mock.method(session, "rememberCompletionResponse");
       const preview = provider.getSuggestionPreview({
@@ -780,6 +784,138 @@ describe("AST document projections", () => {
       if (!masked) assert.equal(wire.at(-1).data.prefix, "sqr");
     });
   }
+  it("keeps a member preview during an earlier identity write without mapping stale edits", async (t) => {
+    const { provider, complete, old, wire } = await memberFixture(t);
+    const document = session.documents.get(C.pathToUri(editor.getPath()));
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const send = session.connection.notify.bind(session.connection);
+    const changes = [];
+    t.mock.method(session.connection, "notify", async (method, params) => {
+      if (method === "textDocument/didChange") {
+        changes.push(params.contentChanges.map((edit) => edit.text));
+        if (changes.length === 1) {
+          started.resolve();
+          await release.promise;
+        }
+      }
+      return send(method, params);
+    });
+    const preview = (prefix, previous) =>
+      provider.getSuggestionPreview({
+        editor,
+        prefix,
+        bufferPosition: editor.getCursorBufferPosition(),
+        previous,
+      });
+    const remember = t.mock.method(session, "rememberCompletionResponse");
+    let next;
+    try {
+      editor.insertText("s");
+      const first = preview("s", old);
+      await started.promise;
+      assert.ok(document.projection !== document.wireProjection, "the first write is pending");
+      editor.insertText("q");
+      next = preview("sq", first.items[0]);
+      assert.equal(next?.items[0].text, "sqrt");
+      assert.equal(next.owns(old), false);
+      assert.equal(remember.mock.callCount(), 0);
+      assert.deepEqual(changes, [["s"]]);
+    } finally {
+      release.resolve();
+      await session.waitForDocumentSync(document);
+    }
+    const [current] = await complete("sq");
+    assert.equal(next.owns(current), true);
+    assert.equal(current._lspItem.data.prefix, "sq");
+    assert.equal(session.isResponseCurrent(current._lspItem), true);
+    assert.equal(wire.length, 1);
+    assert.deepEqual(changes, [["s"], ["q"]]);
+  });
+  it("releases local members after projection, but orders resolution after didChange", async (t) => {
+    const { provider, complete, old, wire } = await memberFixture(t);
+    const document = session.documents.get(C.pathToUri(editor.getPath()));
+    const preparing = Promise.withResolvers();
+    const projected = Promise.withResolvers();
+    const written = Promise.withResolvers();
+    const project = session.adapter.getDocumentProjection;
+    session.adapter.getDocumentProjection = async (...args) => {
+      preparing.resolve();
+      await projected.promise;
+      return project(...args);
+    };
+    const send = session.connection.notify.bind(session.connection);
+    t.mock.method(session.connection, "notify", async (method, params) => {
+      if (method === "textDocument/didChange") await written.promise;
+      return send(method, params);
+    });
+    const ready = manager.sessionsForEditorWhenReady.mock;
+    ready.resetCalls();
+    ready.mockImplementation(() => []);
+    let details;
+    try {
+      editor.insertText("sq");
+      await preparing.promise;
+      const preview = provider.getSuggestionPreview({
+        editor,
+        bufferPosition: editor.getCursorBufferPosition(),
+        prefix: "sq",
+        previous: old,
+      });
+      const pending = complete("sq");
+      assert.equal(ready.callCount(), 0);
+      projected.resolve();
+      const [word] = await pending;
+      assert.equal(preview.owns(word), true);
+      assert.ok(document.projection !== document.wireProjection, "the write is outstanding");
+      assert.equal(document.projection.isCurrent(), true);
+      const wait = t.mock.method(session.documentSync, "waitForDocumentSync");
+      details = session.request("completionItem/resolve", word._lspItem);
+      assert.equal(wait.mock.callCount(), 1);
+      assert.equal(wire.length, 1);
+      assert.equal(ready.callCount(), 0);
+    } finally {
+      projected.resolve();
+      written.resolve();
+      await session.waitForDocumentSync(document);
+    }
+    assert.equal((await details).documentation, "Current documentation");
+    assert.equal(wire.length, 2);
+    assert.equal(document.projectionReady, null);
+  });
+
+  it("rejects a retired projection and leaves a second completion source on the normal path", async (t) => {
+    const { complete, wire } = await memberFixture(t);
+    const document = session.documents.get(C.pathToUri(editor.getPath()));
+    const preparing = Promise.withResolvers();
+    const projected = Promise.withResolvers();
+    const project = session.adapter.getDocumentProjection;
+    session.adapter.getDocumentProjection = async (...args) => {
+      preparing.resolve();
+      await projected.promise;
+      return project(...args);
+    };
+    const ready = manager.sessionsForEditorWhenReady.mock;
+    ready.resetCalls();
+    ready.mockImplementation(() => []);
+    try {
+      editor.insertText("s");
+      await preparing.promise;
+      const pending = complete("s");
+      editor.insertText("q");
+      assert.deepEqual(await pending, []);
+      assert.equal(ready.callCount(), 0);
+      const other = { state: "running", documents: session.documents, supports: () => true };
+      manager.sessionsForEditor.mock.mockImplementation(() => [session, other]);
+      assert.deepEqual(await complete("sq"), []);
+      assert.equal(ready.callCount(), 1);
+      assert.equal(wire.length, 1);
+    } finally {
+      projected.resolve();
+      await session.waitForDocumentSync(document);
+    }
+  });
+
   it("checks the projected document once per list boundary while retaining individual edit geometry", async () => {
     const { provider, items, complete, append, requests } = await completionFixture();
     for (let i = 0; i < 100; i++) items.push({ label: `print${i}` });
