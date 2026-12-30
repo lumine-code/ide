@@ -122,6 +122,18 @@ interface LanguageServerAdapter {
     context: { editor?: TextEditor; uri: string; session: LanguageServerSession },
   ): Diagnostic[];
   transformServerCapabilities?(caps: Record<string, unknown>): Record<string, unknown>;
+  prepareMemberCompletions?(
+    items: ReadonlyArray<Readonly<Record<string, unknown>>>,
+    context: {
+      session: LanguageServerSession;
+      uri: string;
+      position: { line: number; character: number };
+      prefix: string;
+    },
+  ): {
+    detailsAreInformational: true;
+    refine?(prefix: string): Array<Record<string, unknown>> | null;
+  } | null;
   prepareRequest?(
     method: string,
     params: unknown,
@@ -234,6 +246,12 @@ The configuration context is `{ rootPath, rootUri, launch, resolver, session? }`
 `getDocumentationCodeBlockProjection` receives a block's original text, fence language and resolved grammar scope. Return `null` to use the normal renderer, or `{ scopeName, text, regions, validation? }` to parse private source with the editor's grammar. Each region has UTF-16 `start` and `end` offsets in the original block, plus either `projectedStart` in the private source or explicit `scopes`. Text outside those regions stays neutral. An optional `validation` descriptor supplies an absolute syntax `module` path, exported `method` and serializable `params`. That method runs beside the parser with the read-only syntax context and returns additional scope regions, or `null` to reject the projection. The default requires an error-free tree with at least one named node. Syntax nodes and validation callbacks never cross into the renderer; colored text runs arrive in bounded packets. Failed hooks, invalid parses and unavailable grammars fall back to the normal renderer, and the temporary editor is always destroyed.
 
 Completion blocks belong to the session that supplied the item, including after resolve. Merged hover blocks retain the adapter of each surviving section; deduplicated sections keep their first owner. Identical blocks embedded in different sections from different servers use the normal renderer when their ownership is ambiguous.
+
+### Plain member completions
+
+The optional synchronous hook `prepareMemberCompletions(items, { session, uri, position, prefix })` receives unique plain names from a list after a dot. The position uses LSP UTF-16 coordinates. Return `null` to keep the usual server refresh and confirmation behavior. Return `{ detailsAreInformational: true }` only when resolving any item can affect presentation alone. This allows Autocomplete to insert while documentation is still pending. Leave snippets, commands and additional edits on the normal path.
+
+For an incomplete list returned immediately after the dot, the adapter may also return `refine(nextPrefix)`. The client checks that only the prefix grew in the same live document. Return a subset equivalent to a new server response, including current sorting and resolve data, without mutating the original items. Return `null` whenever the answer is uncertain. Explicit requests, trigger characters and transformed source still go to the server.
 
 ### Inline completions
 

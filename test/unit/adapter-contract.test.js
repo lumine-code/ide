@@ -24,6 +24,7 @@ describe("language-server adapter contract", () => {
       ["getSettings", {}],
       ["getWorkspaceConfiguration", null],
       ["getDocumentProjection", true],
+      ["prepareMemberCompletions", {}],
       ["features", { completion: false }],
       ["features", { autocomplete: "false" }],
     ])

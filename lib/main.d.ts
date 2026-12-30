@@ -408,6 +408,19 @@ export type LanguageServerAdapter = {
     feature: LanguageServerFeature,
     context?: TextEditor | { getRootScopeDescriptor(): { getScopesArray(): string[] } | string[] },
   ): boolean;
+  /** Opt into immediate insertion and optional exact local refinement for plain member names. */
+  prepareMemberCompletions?(
+    items: ReadonlyArray<Readonly<Record<string, unknown>>>,
+    context: {
+      session: LanguageServerSession;
+      uri: string;
+      position: { line: number; character: number };
+      prefix: string;
+    },
+  ): {
+    detailsAreInformational: true;
+    refine?(prefix: string): Array<Record<string, unknown>> | null;
+  } | null;
   /** Project a code block from this server's hover or completion documentation. */
   getDocumentationCodeBlockProjection?(
     block: DocumentationCodeBlock,

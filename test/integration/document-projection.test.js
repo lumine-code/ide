@@ -718,6 +718,56 @@ describe("AST document projections", () => {
     const requests = (method) => globalThis.callArgs(wire).filter((args) => args[0] === method);
     return { provider, item, items, complete, append, requests };
   }
+  for (const masked of [false, true]) {
+    it(`uses the current projection for ${masked ? "transformed" : "identity"} member completions`, async (t) => {
+      editor.setText((masked ? "%pwd" : "import math") + "\nvalue = math.");
+      editor.moveToBottom();
+      await editor.whenGrammarSettled();
+      const prepare = t.mock.fn(() => ({
+        detailsAreInformational: true,
+        refine: (prefix) => [{ label: "sqrt", data: { prefix } }],
+      }));
+      await start({ prepareMemberCompletions: prepare });
+      session.capabilities.completionProvider = { resolveProvider: true };
+      await session.openEditor(editor);
+      t.mock.method(manager, "sessionsForEditorWhenReady", () => [session]);
+      const original = session.connection.request.bind(session.connection);
+      const wire = [];
+      t.mock.method(session.connection, "request", async (method, params, options) => {
+        if (method === "textDocument/completion") {
+          wire.push(params);
+          return { isIncomplete: true, items: [{ label: "sqrt" }] };
+        }
+        if (method === "completionItem/resolve") {
+          wire.push(params);
+          return { ...params, documentation: "Current documentation" };
+        }
+        return original(method, params, options);
+      });
+      const provider = new CompletionProvider(manager);
+      t.after(() => provider.dispose());
+      const complete = (prefix) =>
+        provider.getSuggestions({
+          editor,
+          prefix,
+          bufferPosition: editor.getCursorBufferPosition(),
+        });
+      const [old] = await complete("");
+      editor.insertText("sqr");
+      await session.waitForDocumentSync(session.documents.get(C.pathToUri(editor.getPath())));
+      const [word] = await complete("sqr");
+      assert.equal(session.isResponseCurrent(old._lspItem), false);
+      assert.equal(session.isResponseCurrent(word._lspItem), true);
+      assert.equal(prepare.mock.callCount(), masked ? 0 : 1);
+      assert.equal(wire.length, masked ? 2 : 1);
+      assert.equal(word.detailsAreInformational, masked ? undefined : true);
+      assert.equal(
+        (await provider.getSuggestionDetailsOnSelect(word)).description,
+        "Current documentation",
+      );
+      if (!masked) assert.equal(wire.at(-1).data.prefix, "sqr");
+    });
+  }
   it("checks the projected document once per list boundary while retaining individual edit geometry", async () => {
     const { provider, items, complete, append, requests } = await completionFixture();
     for (let i = 0; i < 100; i++) items.push({ label: `print${i}` });

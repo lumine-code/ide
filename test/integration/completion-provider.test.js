@@ -945,7 +945,7 @@ describe("CompletionProvider duplicate server data", () => {
 });
 
 describe("CompletionProvider member previews", () => {
-  async function setup(t, { prefix = "math.", legacy = false } = {}) {
+  async function setup(t, { prefix = "math.", legacy = false, adapter, members } = {}) {
     const grammar = await lumine.packages.activatePackage("language-text");
     await grammar.resourceLoadPromise;
     const directory = globalThis.createTempDirectory("ide-member-");
@@ -957,13 +957,14 @@ describe("CompletionProvider member previews", () => {
       session.requests.length === 1
         ? {
             isIncomplete: true,
-            items: [
+            items: members ?? [
               { label: "sqrt" },
               { label: "sin", command: { command: "server.run", title: "Run" } },
             ],
           }
         : { items: [{ label: "sqrt", detail: "fresh" }] },
     );
+    session.adapter = adapter;
     const manager = managerWith(session);
     const uri = manager.uriForEditor(editor);
     const document = { editor };
@@ -984,6 +985,198 @@ describe("CompletionProvider member previews", () => {
     editor.insertText("sqr");
     return { editor, provider, session, uri, document, original, refine, complete };
   }
+
+  it("uses a certified dot list for successive prefixes without waiting for the server", async (t) => {
+    const members = [{ label: "sqrt" }, { label: "isqrt" }, { label: "sin" }];
+    const adapter = {
+      prepareMemberCompletions: t.mock.fn((items, { position }) => ({
+        detailsAreInformational: true,
+        refine(prefix) {
+          return items
+            .filter((item) => item.label.includes(prefix))
+            .map((item) => ({
+              ...item,
+              data: {
+                position: { line: position.line, character: position.character + prefix.length },
+              },
+            }));
+        },
+      })),
+    };
+    const { editor, complete, session, provider, refine, uri } = await setup(t, {
+      adapter,
+      members,
+    });
+    const first = await complete("sqr");
+    assert.deepEqual(
+      first.map((item) => item.text),
+      ["isqrt", "sqrt"],
+    );
+    assert.ok(first.every((item) => item.detailsAreInformational));
+    assert.deepEqual(first[0]._lspItem.data.position, { line: 1, character: 8 });
+    editor.insertText("t");
+    const second = await complete("sqrt");
+    assert.deepEqual(second[0]._lspItem.data.position, { line: 1, character: 9 });
+    assert.equal(first[0]._lspItem.data.position.character, 8);
+    assert.equal(members[0].data, undefined);
+    assert.equal(session.requests.length, 1);
+    assert.equal(refine.mock.callCount(), 0);
+    assert.equal(adapter.prepareMemberCompletions.mock.callCount(), 1);
+    assert.equal(adapter.prepareMemberCompletions.mock.calls[0].arguments[1].uri, uri);
+    await provider.getSuggestions({
+      editor,
+      activatedManually: true,
+      bufferPosition: editor.getCursorBufferPosition(),
+      prefix: "sqrt",
+    });
+    assert.equal(session.requests.length, 2);
+    assert.equal(session.requests[1].params.context.triggerKind, 1);
+  });
+
+  for (const reason of [
+    "overload",
+    "command",
+    "edit",
+    "snippet",
+    "other edit",
+    "stale document",
+    "rejection",
+    "unrelated name",
+    "new command",
+    "error",
+  ]) {
+    it(`uses the server for an unsafe member refinement: ${reason}`, async (t) => {
+      const members = [{ label: "sqrt" }];
+      if (reason === "overload") members.push({ label: "sqrt", detail: "overload" });
+      if (reason === "command") members[0].command = { command: "after" };
+      if (reason === "edit") members.push(itemWithEdit("sqr", 5));
+      if (reason === "snippet") members[0].insertTextFormat = 2;
+      const adapter = {
+        prepareMemberCompletions(items, { prefix }) {
+          if (prefix) return null;
+          return {
+            detailsAreInformational: true,
+            refine() {
+              if (reason === "rejection") return null;
+              if (reason === "unrelated name") return [{ label: "elsewhere" }];
+              if (reason === "new command")
+                return [{ label: "sqrt", command: { command: "after" } }];
+              if (reason === "error") throw new Error("Cannot filter");
+              return items;
+            },
+          };
+        },
+      };
+      const { editor, complete, session, uri, refine } = await setup(t, { adapter, members });
+      if (reason === "other edit")
+        editor.setTextInBufferRange(
+          [
+            [1, 0],
+            [1, 1],
+          ],
+          "p",
+        );
+      if (reason === "stale document") session.documents.set(uri, { editor });
+      const results = await complete("sqr");
+      assert.equal(session.requests.length, 2);
+      if (reason === "rejection") assert.equal(refine.mock.callCount(), 0);
+      assert.equal(results[0].leftLabel, "fresh");
+      assert.equal(results[0].detailsAreInformational, undefined);
+    });
+  }
+
+  it("can insert a complete member list's ordinary word before the first documentation request", async (t) => {
+    const { editor, provider, session } = await setup(t);
+    const options = { resolveProvider: true };
+    session.capabilityOptions = () => options;
+    session.adapter = {
+      prepareMemberCompletions: t.mock.fn(() => ({ detailsAreInformational: true })),
+    };
+    const send = t.mock.method(session, "request", async (method) =>
+      method === "textDocument/completion" ? [{ label: "sqrt" }] : { documentation: "Square root" },
+    );
+    const [item] = await provider.getSuggestions({
+      editor,
+      bufferPosition: editor.getCursorBufferPosition(),
+      prefix: "sqr",
+      activatedManually: true,
+    });
+    assert.equal(item.detailsAreInformational, true);
+    assert.equal(session.adapter.prepareMemberCompletions.mock.calls[0].arguments[1].prefix, "sqr");
+    const paints = [];
+    const dispose = t.mock.fn();
+    t.mock.method(lumine.views, "afterNextPaint", (callback) => {
+      paints.push(callback);
+      return { dispose };
+    });
+    const controller = new AbortController();
+    const pending = provider.getSuggestionDetailsOnSelect(item, { signal: controller.signal });
+    assert.equal(send.mock.callCount(), 1);
+    controller.abort();
+    await pending;
+    paints.shift()();
+    assert.equal(dispose.mock.callCount(), 1);
+    assert.equal(send.mock.callCount(), 1);
+
+    const [uri, original] = session.documents.entries().next().value;
+    const replaced = provider.getSuggestionDetailsOnSelect(item);
+    session.documents.set(uri, { editor });
+    paints.shift()();
+    await replaced;
+    assert.equal(send.mock.callCount(), 1);
+    session.documents.set(uri, original);
+
+    const reading = provider.getSuggestionDetailsOnSelect(item);
+    paints.shift()();
+    assert.equal((await reading).description, "Square root");
+    assert.equal(send.mock.callCount(), 2);
+
+    const stale = provider.getSuggestionDetailsOnSelect(item);
+    editor.insertText("t");
+    paints.shift()();
+    await stale;
+    assert.equal(send.mock.callCount(), 2);
+
+    const sent = Promise.withResolvers();
+    const answer = Promise.withResolvers();
+    send.mock.mockImplementation(() => {
+      sent.resolve();
+      return answer.promise;
+    });
+    const late = provider.getSuggestionDetailsOnSelect(item);
+    paints.shift()();
+    await sent.promise;
+    session.documents.set(uri, { editor });
+    answer.resolve({ documentation: "Retired" });
+    assert.ok((await late) === item, "Ignore details for a replaced document");
+  });
+
+  it("does not reuse a complete informational result for another receiver", async (t) => {
+    const { editor, provider, session } = await setup(t);
+    session.adapter = { prepareMemberCompletions: () => ({ detailsAreInformational: true }) };
+    const send = t.mock.method(session, "request", async () =>
+      editor.getText().includes("math.") ? [{ label: "sqrt" }] : [],
+    );
+    const complete = (activatedManually, prefix) =>
+      provider.getSuggestions({
+        editor,
+        bufferPosition: editor.getCursorBufferPosition(),
+        prefix,
+        activatedManually,
+      });
+    const [word] = await complete(true, "sqr");
+    assert.equal(word.detailsAreInformational, true);
+    editor.setTextInBufferRange(
+      [
+        [1, 0],
+        [1, 4],
+      ],
+      "time",
+    );
+    editor.insertText("t");
+    assert.deepEqual(await complete(false, "sqrt"), []);
+    assert.equal(send.mock.callCount(), 2);
+  });
 
   it("previews only ordinary words of the current server and still requests fresh results", async (t) => {
     const { session, complete, original, document, uri, provider } = await setup(t);
