@@ -257,6 +257,8 @@ Keep `refine` synchronous and free of side effects. An open list can call it twi
 
 When consecutive projections preserve the original text, an outstanding `didChange` need not hide the preview. If only one server supplies completions, the client can also return verified local matches as soon as the current projection owns the caret. Requests sent to the server, including documentation lookups, still wait for all pending changes.
 
+For these informational results, the documentation lookup starts after the popup has painted and the same item has been selected for 75 ms. Typing or moving the selection cancels the lookup. Showing and accepting a completion do not wait for this timer. Results that may gain edits or commands still resolve immediately.
+
 ### Inline completions
 
 Servers can advertise `inlineCompletionProvider` at initialization or register `textDocument/inlineCompletion` dynamically. The hub routes automatic and explicit invocations through the first matching live session and passes returned strings, snippets, and filter text to `autocomplete.inline-provider@1.0.0`. Replacement ranges stay on the caret's line. With no explicit range, a suggestion that starts with the typed word prefix replaces that prefix. Other suggestions insert at the caret. For projected documents, the replacement must map to an editable range in the original buffer.

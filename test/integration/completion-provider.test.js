@@ -1198,6 +1198,16 @@ describe("CompletionProvider member previews", () => {
     assert.equal(dispose.mock.callCount(), 1);
     assert.equal(send.mock.callCount(), 1);
 
+    // A paint alone must not start a resolve in the middle of a burst.
+    const nextKey = new AbortController();
+    const brief = provider.getSuggestionDetailsOnSelect(item, { signal: nextKey.signal });
+    paints.shift()();
+    await globalThis.flushMicrotasks(12);
+    assert.equal(send.mock.callCount(), 1);
+    nextKey.abort();
+    await brief;
+    assert.equal(send.mock.callCount(), 1);
+
     const [uri, original] = session.documents.entries().next().value;
     const replaced = provider.getSuggestionDetailsOnSelect(item);
     session.documents.set(uri, { editor });
