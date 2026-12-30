@@ -196,6 +196,57 @@ describe("ContextHelpProvider", () => {
 });
 
 describe("SignatureProvider", () => {
+  it("cancels before and during session discovery without sending signature help", async () => {
+    const session = sessionWith(null);
+    const request = mock.method(session, "request");
+    const manager = managerWith(session);
+    const discovery = Promise.withResolvers();
+    const lookup = mock.method(manager, "activeSessionForFeature", () => discovery.promise);
+    const provider = new SignatureProvider(manager);
+    const point = { row: 0, column: 4 };
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const pending = provider.getSignature(stubEditor, point, undefined, options);
+    assert.ok(lookup.mock.calls[0].arguments[3].signal === options.signal);
+    controller.abort();
+    discovery.resolve(session);
+    assert.equal(await pending, null);
+    assert.equal(await provider.getSignature(stubEditor, point, undefined, options), null);
+    assert.equal(lookup.mock.callCount(), 1);
+    assert.equal(request.mock.callCount(), 0);
+  });
+
+  it("forwards cancellation separately from the LSP context and drops only the retired reply", async () => {
+    const session = sessionWith(null);
+    const requests = [];
+    session.request = (method, params, options) => {
+      const reply = Promise.withResolvers();
+      requests.push({ method, params, options, reply });
+      return reply.promise;
+    };
+    const provider = new SignatureProvider(managerWith(session));
+    const context = { triggerKind: 2, triggerCharacter: "(", isRetrigger: false };
+    const lookup = (signal) =>
+      provider.getSignature(stubEditor, { row: 0, column: 4 }, context, { signal });
+    const old = new AbortController();
+    const next = new AbortController();
+    const first = lookup(old.signal);
+    const second = lookup(next.signal);
+    await Promise.resolve();
+    assert.equal(requests.length, 2);
+    assert.ok(requests[0].options.signal === old.signal);
+    assert.ok(requests[1].options.signal === next.signal);
+    assert.deepEqual(requests[0].params.context, context);
+    assert.ok(!("signal" in requests[0].params) && !("signal" in requests[0].params.context));
+    old.abort();
+    assert.equal(requests[1].options.signal.aborted, false);
+    const current = { signatures: [{ label: "current()" }] };
+    requests[1].reply.resolve(current);
+    requests[0].reply.resolve({ signatures: [{ label: "obsolete()" }] });
+    assert.equal(await first, null);
+    assert.equal(await second, current);
+  });
+
   it("collects trigger characters from running sessions", () => {
     const session = sessionWith(null, {
       signatureHelpProvider: { triggerCharacters: ["(", ","], retriggerCharacters: [")"] },
