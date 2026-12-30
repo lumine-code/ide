@@ -145,6 +145,40 @@ it("pushes workspace configuration after the handshake", async () => {
   assert.deepEqual(received[configured].params.settings, { example: { size: 2 } });
 });
 
+it("lets a server pull its initial settings and still pushes later changes", async () => {
+  let settings = { example: { enabled: false } };
+  const session = fixture.createSession({}, { getSettings: () => settings });
+  session.launch.pullsInitialSettings = true;
+  await session.start();
+  await session.request("test/notify", {
+    jsonrpc: "2.0",
+    id: 707,
+    method: "workspace/configuration",
+    params: { items: [{ section: "example.enabled" }] },
+  });
+  assert.deepEqual((await clientReply(session, 707)).result, [false]);
+  const pushes = async () =>
+    (await receivedMessages(session))
+      .filter((message) => message.method === "workspace/didChangeConfiguration")
+      .map((message) => message.params.settings);
+  assert.deepEqual(await pushes(), []);
+  settings = { example: { enabled: true } };
+  await session.pushSettings();
+  assert.deepEqual(await pushes(), [settings]);
+});
+
+it("sends initial settings when the client cannot serve configuration requests", async () => {
+  const session = fixture.createSession({}, { getSettings: () => ({ example: 7 }) });
+  session.launch.pullsInitialSettings = true;
+  fixture.manager.addCapabilityFragment({ workspace: { configuration: false } });
+  await session.start();
+  const received = await receivedMessages(session);
+  const initialize = received.find(({ method }) => method === "initialize");
+  assert.equal(initialize.params.capabilities.workspace.configuration, false);
+  const configured = received.find(({ method }) => method === "workspace/didChangeConfiguration");
+  assert.deepEqual(configured.params.settings, { example: 7 });
+});
+
 it("answers configuration pulls from one session-bound adapter settings snapshot", async () => {
   const result2 = {
     example: { enabled: false, size: 2 },

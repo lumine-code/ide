@@ -19,6 +19,17 @@ const fileSystem = {
 const resolver = (nodeExecArguments = () => preload) =>
   createServerResolver({ fileSystem, nodeExecArguments });
 
+test("initial configuration pulls require an explicit boolean", async () => {
+  for (const pullsInitialSettings of [true, false]) {
+    const launch = await resolver().nodeEntry(entry, [], { pullsInitialSettings });
+    assert.equal(launch.pullsInitialSettings, pullsInitialSettings);
+  }
+  assert.throws(
+    () => validateServerLaunch({ command: entry, pullsInitialSettings: "false" }),
+    TypeError,
+  );
+});
+
 for (const transport of ["stdio", "socket"]) {
   test(`${transport} places runtime arguments before the script without changing script arguments`, async () => {
     const args = ["--require", "script-owned-value", "argument with spaces"];
