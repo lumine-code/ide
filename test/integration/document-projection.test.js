@@ -730,6 +730,7 @@ describe("AST document projections", () => {
       await start({ prepareMemberCompletions: prepare });
       session.capabilities.completionProvider = { resolveProvider: true };
       await session.openEditor(editor);
+      t.mock.method(manager, "sessionsForEditor", () => [session]);
       t.mock.method(manager, "sessionsForEditorWhenReady", () => [session]);
       const original = session.connection.request.bind(session.connection);
       const wire = [];
@@ -754,8 +755,19 @@ describe("AST document projections", () => {
         });
       const [old] = await complete("");
       editor.insertText("sqr");
+      const remember = t.mock.method(session, "rememberCompletionResponse");
+      const preview = provider.getSuggestionPreview({
+        editor,
+        bufferPosition: editor.getCursorBufferPosition(),
+        prefix: "sqr",
+        previous: old,
+      });
+      if (masked) assert.equal(preview, null);
+      else assert.equal(preview.items[0].text, "sqrt");
+      assert.equal(remember.mock.callCount(), 0);
       await session.waitForDocumentSync(session.documents.get(C.pathToUri(editor.getPath())));
       const [word] = await complete("sqr");
+      if (!masked) assert.equal(preview.owns(word), true);
       assert.equal(session.isResponseCurrent(old._lspItem), false);
       assert.equal(session.isResponseCurrent(word._lspItem), true);
       assert.equal(prepare.mock.callCount(), masked ? 0 : 1);

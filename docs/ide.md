@@ -253,6 +253,8 @@ The optional synchronous hook `prepareMemberCompletions(items, { session, uri, p
 
 For an incomplete list returned immediately after the dot, the adapter may also return `refine(nextPrefix)`. The client checks that only the prefix grew in the same live document. Return a subset equivalent to a new server response, including current sorting and resolve data, without mutating the original items. Return `null` whenever the answer is uncertain. Explicit requests, trigger characters and transformed source still go to the server.
 
+Keep `refine` synchronous and free of side effects. An open list can call it twice for the same prefix. While syntax is pending, the first call supplies a preview of the names. The normal request checks the current scope and document projection before the second call. Confirming a preview requires a matching item from that fresh response.
+
 ### Inline completions
 
 Servers can advertise `inlineCompletionProvider` at initialization or register `textDocument/inlineCompletion` dynamically. The hub routes automatic and explicit invocations through the first matching live session and passes returned strings, snippets, and filter text to `autocomplete.inline-provider@1.0.0`. Replacement ranges stay on the caret's line. With no explicit range, a suggestion that starts with the typed word prefix replaces that prefix. Other suggestions insert at the caret. For projected documents, the replacement must map to an editable range in the original buffer.

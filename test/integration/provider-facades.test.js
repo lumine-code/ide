@@ -58,6 +58,7 @@ describe("Provider facade activation ownership", () => {
     fresh = new ProviderFacades(main);
 
     for (const invoke of [
+      () => first.autocomplete.getSuggestionPreview({}),
       () => oldFormatting.canFormat({}),
       () => oldFormatting.formatEntireFile({}),
       () => oldCodeLens.codeLenses({}),

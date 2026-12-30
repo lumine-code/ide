@@ -966,6 +966,7 @@ describe("CompletionProvider member previews", () => {
     );
     session.adapter = adapter;
     const manager = managerWith(session);
+    manager.sessionsForEditor = () => [session];
     const uri = manager.uriForEditor(editor);
     const document = { editor };
     session.documents = new Map([[uri, document]]);
@@ -983,8 +984,83 @@ describe("CompletionProvider member previews", () => {
       });
     const original = await complete("");
     editor.insertText("sqr");
-    return { editor, provider, session, uri, document, original, refine, complete };
+    const preview = (previous = original[0], word = "sqr") =>
+      provider.getSuggestionPreview({
+        editor,
+        bufferPosition: editor.getCursorBufferPosition(),
+        prefix: word,
+        previous,
+      });
+    return { editor, provider, session, uri, document, original, refine, complete, preview };
   }
+
+  it("previews only names before syntax settles and recognizes only the matching fresh response", async (t) => {
+    const adapter = {
+      prepareMemberCompletions: (items) => ({
+        detailsAreInformational: true,
+        refine: (prefix) => items.filter((item) => item.label.startsWith(prefix)),
+      }),
+    };
+    const { editor, session, original, preview, complete } = await setup(t, {
+      adapter,
+      members: [
+        { label: "sqrt", kind: 3, sortText: "1", data: { private: true }, documentation: "old" },
+        { label: "sin", kind: 3 },
+      ],
+    });
+    assert.equal(preview({ ...original[0] }), null);
+    const first = preview();
+    assert.equal(first.items.length, 1);
+    const [row] = first.items;
+    const { _lspSession, ...shown } = row;
+    assert.ok(_lspSession === session, "Keep the identity of the originating session");
+    assert.deepEqual(shown, { text: "sqrt", displayText: "sqrt", type: "function", sortText: "1" });
+    assert.equal(first.owns(row), false);
+    assert.equal(first.owns(original[0]), false);
+    editor.insertText("t");
+    const next = preview(row, "sqrt");
+    const [fresh] = await complete("sqrt");
+    assert.equal(session.requests.length, 1);
+    assert.equal(first.owns(fresh), false);
+    assert.equal(next.owns({ ...fresh }), false);
+    assert.equal(next.owns(fresh), true);
+    const repeat = preview(fresh, "sqrt");
+    assert.equal(repeat.owns(fresh), false);
+    assert.equal(next.owns(fresh), false);
+    const [repeated] = await complete("sqrt");
+    assert.equal(repeat.owns(repeated), true);
+    editor.backspace();
+    assert.equal(repeat.owns(repeated), false);
+    assert.equal(preview(repeated).items[0].text, "sqrt");
+  });
+
+  it("retires a preview when capabilities, the document or the active session change", async (t) => {
+    const { provider, session, editor, uri, preview, complete } = await setup(t, {
+      adapter: {
+        prepareMemberCompletions: (items) => ({
+          detailsAreInformational: true,
+          refine: () => items,
+        }),
+      },
+      members: [{ label: "sqrt" }],
+    });
+    const { owns } = preview();
+    const [word] = await complete("sqr");
+    assert.equal(owns(word), true);
+    const options = session.capabilities.completionProvider;
+    session.capabilities.completionProvider = {};
+    assert.equal(owns(word), false);
+    assert.equal(preview(), null);
+    session.capabilities.completionProvider = options;
+    const current = provider.manager.sessionsForEditor;
+    provider.manager.sessionsForEditor = () => [];
+    assert.equal(owns(word), false);
+    assert.equal(preview(), null);
+    provider.manager.sessionsForEditor = current;
+    session.documents.set(uri, { editor });
+    assert.equal(owns(word), false);
+    assert.equal(preview(), null);
+  });
 
   it("uses a certified dot list for successive prefixes without waiting for the server", async (t) => {
     const members = [{ label: "sqrt" }, { label: "isqrt" }, { label: "sin" }];
@@ -1067,7 +1143,10 @@ describe("CompletionProvider member previews", () => {
           };
         },
       };
-      const { editor, complete, session, uri, refine } = await setup(t, { adapter, members });
+      const { editor, complete, session, uri, refine, preview } = await setup(t, {
+        adapter,
+        members,
+      });
       if (reason === "other edit")
         editor.setTextInBufferRange(
           [
@@ -1077,6 +1156,7 @@ describe("CompletionProvider member previews", () => {
           "p",
         );
       if (reason === "stale document") session.documents.set(uri, { editor });
+      assert.equal(preview(), null);
       const results = await complete("sqr");
       assert.equal(session.requests.length, 2);
       if (reason === "rejection") assert.equal(refine.mock.callCount(), 0);
