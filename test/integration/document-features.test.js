@@ -141,6 +141,73 @@ describe("DocumentFeatures", () => {
     assert.equal(navigation.isCurrent(), true);
   });
 
+  it("checks only visited links on the first hover and searches the ordered prefix on return", async () => {
+    let reads = 0;
+    const links = Array.from({ length: 10000 }, (_, row) => {
+      const range = lspRange(row, 2, 8);
+      return {
+        get range() {
+          reads++;
+          return range;
+        },
+        target: "https://example.com",
+      };
+    });
+    const session = makeSession(() => links);
+    features = new DocumentFeatures(makeManager(session));
+    const lookup = (row, column) =>
+      features.documentLink(editor, [
+        [row, column],
+        [row, column + 1],
+      ]);
+    assert.deepEqual((await lookup(0, 2)).range, [
+      [0, 2],
+      [0, 8],
+    ]);
+    assert.ok(reads < 5);
+    assert.deepEqual((await lookup(9999, 7)).range, [
+      [9999, 2],
+      [9999, 8],
+    ]);
+    reads = 0;
+    assert.equal(await lookup(8000, 8), undefined);
+    assert.equal(await lookup(5000, 1), undefined);
+    assert.deepEqual((await lookup(100, 2)).range, [
+      [100, 2],
+      [100, 8],
+    ]);
+    assert.ok(reads < 60, `read ${reads} ranges for three cached lookups`);
+    assert.equal(session.requests.length, 1);
+  });
+
+  it("keeps server order for overlapping, multiline and out-of-order document links", async () => {
+    const links = [
+      lspRange(2, 0, 4),
+      lspRange(2, 4, 9),
+      lspRange(2, 3, 10),
+      { start: { line: 0, character: 3 }, end: { line: 2, character: 6 } },
+      lspRange(0, 1, 5),
+    ].map((range) => ({ range, target: "https://example.com" }));
+    features = new DocumentFeatures(makeManager(makeSession(() => links)));
+    const lookup = (row, column) =>
+      features.documentLink(editor, [
+        [row, column],
+        [row, column + 1],
+      ]);
+    assert.equal(await lookup(3, 0), undefined);
+    for (const [row, column, index] of [
+      [2, 3, 0],
+      [2, 4, 1],
+      [2, 9, 2],
+      [1, 0, 3],
+      [0, 4, 3],
+      [0, 2, 4],
+    ]) {
+      assert.deepEqual((await lookup(row, column)).range, C.rangeFromLsp(links[index].range));
+    }
+    assert.equal(await lookup(2, 10), undefined);
+  });
+
   it("releases an abandoned hover without cancelling another wait for the same session", async () => {
     const ready = Promise.withResolvers();
     const session = makeSession(() => []);
