@@ -366,15 +366,12 @@ describe("session document ownership", () => {
     assert.equal(readSplit.mock.callCount(), 0);
   });
 
-  it("observes edits once per buffer across splits, ownership changes and alias handoffs", async (t) => {
+  it("observes edits once per buffer across splits, ownership changes and alias handoffs", async () => {
     const split = editor.copy();
     const second = editor.copy();
     const alias = buildEditor();
     editors.push(split, second);
     const buffer = editor.getBuffer();
-    // Keep the emitter alive to distinguish session teardown from buffer destruction.
-    buffer.retain();
-    t.after(() => buffer.release());
     const subscribe = mock.method(buffer, "onDidChangeText");
     const watchAlias = mock.method(alias.getBuffer(), "onDidChangeText");
     for (const item of [editor, split, second, alias]) await documents.openEditor(item);
@@ -396,8 +393,16 @@ describe("session document ownership", () => {
     remaining.insertText("2");
     assert.equal(messages("textDocument/didChange").length, 2);
     assert.equal(messages("textDocument/didChange")[1][1].contentChanges[0].text, "2");
-    remaining.destroy();
-    assert.equal(dispose.mock.callCount(), 1);
+    // Keep the emitter alive across the last editor's destruction, but release
+    // the buffer before the renderer resets the grammar driving its parser.
+    buffer.retain();
+    try {
+      remaining.destroy();
+      assert.equal(buffer.isDestroyed(), false);
+      assert.equal(dispose.mock.callCount(), 1);
+    } finally {
+      buffer.release();
+    }
     await documents.waitForDocumentSync(document);
     assert.ok(document.editor === alias, "The remaining buffer should own the document");
     assert.deepEqual(messages("textDocument/didChange").at(-1)[1].contentChanges, [
