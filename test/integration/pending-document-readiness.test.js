@@ -64,6 +64,118 @@ describe("Pending editor document readiness", () => {
     ready.resolve();
   }
 
+  it("joins a first request to the adapter's pending executable resolution", async () => {
+    const startup = Promise.withResolvers();
+    const ensure = mock.method(manager, "ensureSession", () => startup.promise);
+    mock.method(manager, "rootForEditor", () => root);
+    mock.method(manager, "sessionForRoute", () => session);
+    manager.sessionsForEditor.mock.mockImplementation(() => []);
+    const attaching = manager.attachAdapter(adapter, editor);
+    const retired = new AbortController();
+    const cancelled = manager.activeSessionsForEditor(editor, { signal: retired.signal });
+    const pending = manager.activeSessionsForEditor(editor);
+    retired.abort();
+    assert.deepEqual(await cancelled, []);
+    assert.equal(ensure.mock.callCount(), 1);
+    manager.sessionsForEditor.mock.mockImplementation(() => [session]);
+    startup.resolve(session);
+    finishStartup();
+    await attaching;
+    const sessions = await pending;
+    assert.ok(
+      sessions.length === 1 && sessions[0] === session,
+      "The original request reaches the published route",
+    );
+    assert.equal(session.connection.notify.mock.callCount(), 1);
+    assert.equal(manager.resolvingSessions.has(editor), false);
+  });
+
+  it("releases a lookup if its source changes during executable resolution", async () => {
+    const startup = Promise.withResolvers();
+    mock.method(manager, "ensureSession", () => startup.promise);
+    mock.method(manager, "rootForEditor", () => root);
+    manager.sessionsForEditor.mock.mockImplementation(() => []);
+    const attaching = manager.attachAdapter(adapter, editor);
+    const pending = manager.activeSessionsForEditor(editor);
+    editor.getBuffer().setPath(path.join(root, "replacement.ts"));
+    assert.deepEqual(await pending, []);
+    startup.resolve(null);
+    await attaching;
+    assert.equal(session.openEditor.mock.callCount(), 0);
+    assert.equal(manager.resolvingSessions.has(editor), false);
+  });
+
+  it("does not block a single-provider feature on a later starting server", async () => {
+    const slow = Promise.withResolvers();
+    const starting = { adapter: { id: "later" }, state: "starting", ready: slow.promise };
+    manager.sessionsForEditor.mock.mockImplementation(() => [session, starting]);
+    session.capabilities.signatureHelpProvider = {};
+    finishStartup();
+    const result = await manager.activeSessionForFeature(editor, "textDocument/signatureHelp");
+    assert.ok(result === session, "Use the first supported server");
+    await flushMicrotasks();
+    assert.equal(manager.emitter.listenerCountForEventName("did-change-document-availability"), 0);
+    starting.state = "running";
+    starting.openEditor = mock.fn();
+    slow.resolve();
+    await flushMicrotasks();
+    assert.equal(starting.openEditor.mock.callCount(), 0);
+  });
+
+  it("skips a starting linter for unsupported lookups and respects its capabilities once running", async () => {
+    const startup = Promise.withResolvers();
+    const linter = {
+      adapter: { id: "linter" },
+      state: "starting",
+      ready: startup.promise,
+      launch: { startupFeatures: ["diagnostics", "format", "codeActions"] },
+      documents: new Map(),
+      supports: mock.fn(() => true),
+      openEditor: mock.fn(async () => {
+        linter.documents.set(C.uriKey(manager.uriForEditor(editor)), { editor });
+      }),
+    };
+    manager.sessionsForEditor.mock.mockImplementation(() => [linter, session]);
+    session.capabilities.signatureHelpProvider = {};
+    session.capabilities.hoverProvider = true;
+    mock.method(session, "request", async () => ({ contents: "type information" }));
+    finishStartup();
+    const signatures = manager.activeSessionForFeature(editor, "textDocument/signatureHelp");
+    const documentation = new ContextHelpProvider(manager).getHelp(editor, new Point(0, 0));
+    const formatting = manager.activeSessionForFeature(editor, "textDocument/formatting");
+    const [chosen, answer] = await Promise.all([signatures, documentation]);
+    assert.ok(chosen === session, "The type checker can answer during linter startup");
+    assert.equal(answer.contents.value, "type information");
+    assert.equal(linter.openEditor.mock.callCount(), 0);
+    linter.state = "running";
+    startup.resolve();
+    assert.ok((await formatting) === linter, "Wait for a feature in the startup list");
+    assert.ok(
+      (await manager.activeSessionForFeature(editor, "textDocument/signatureHelp")) === linter,
+      "Live server capabilities take precedence over a startup hint",
+    );
+  });
+
+  it("still gives an earlier server priority and drops a cancelled selection", async () => {
+    const slow = Promise.withResolvers();
+    const starting = { adapter: { id: "first" }, state: "starting", ready: slow.promise };
+    manager.sessionsForEditor.mock.mockImplementation(() => [starting, session]);
+    session.capabilities.signatureHelpProvider = {};
+    finishStartup();
+    const controller = new AbortController();
+    const lookup = manager.activeSessionForFeature(
+      editor,
+      "textDocument/signatureHelp",
+      undefined,
+      { signal: controller.signal },
+    );
+    await flushMicrotasks();
+    assert.equal(session.openEditor.mock.callCount(), 1);
+    controller.abort();
+    assert.equal(await lookup, null);
+    slow.resolve();
+  });
+
   it("exposes the ready attachment while a different session is still starting", async () => {
     const slow = Promise.withResolvers();
     const starting = { adapter: { id: "slow" }, state: "starting", ready: slow.promise };

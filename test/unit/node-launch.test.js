@@ -30,6 +30,18 @@ test("initial configuration pulls require an explicit boolean", async () => {
   );
 });
 
+test("startup feature hints accept only recognized feature names", async () => {
+  const startupFeatures = ["diagnostics", "format", "codeActions"];
+  const launch = await resolver().nodeEntry(entry, [], { startupFeatures });
+  assert.deepEqual(launch.startupFeatures, startupFeatures);
+  for (const invalid of ["hover", ["typo"], [false], null]) {
+    assert.throws(
+      () => validateServerLaunch({ command: entry, startupFeatures: invalid }),
+      TypeError,
+    );
+  }
+});
+
 for (const transport of ["stdio", "socket"]) {
   test(`${transport} places runtime arguments before the script without changing script arguments`, async () => {
     const args = ["--require", "script-owned-value", "argument with spaces"];

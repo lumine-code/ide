@@ -317,6 +317,12 @@ Saved notebook JSON strings are limited to 32 Mi UTF-16 units and parsed once pe
 
 ### Picking a session
 
+If a document has no published route yet, a request can join the adapter resolution already in progress for that editor. Cancelling the request leaves the shared startup running. The client checks the document identity and waits for `didOpen` before using the session.
+
+`activeSessionForFeature` checks servers in registration order. Once a matching server is ready, a later server can no longer affect the choice. Hover can combine several answers, so it sends each request as that server becomes ready and assembles the replies in registration order.
+
+An adapter that knows the feature set of the exact server it launches may include `startupFeatures` on that launch. For example, a linter may list `["diagnostics", "codeActions", "format"]`. While it starts, requests for other features can proceed without waiting for it. Omit the list when capabilities are unknown. After initialization the client's normal capability and feature checks apply, including dynamic registrations.
+
 More than one server on a grammar is normal, so `sessionForEditor` and `request` — both of which take the first — are only right when any of them will do. Otherwise resolve a session and use its own `request()`:
 
 ```js

@@ -33,6 +33,7 @@ function scopedCommands(t) {
     },
   ]);
   t.mock.method(manager, "activeSessionsForEditor", async () => [session]);
+  t.mock.method(manager, "sessionsForEditorWhenReady", () => [Promise.resolve(session)]);
   const editor = (scopeName) => ({ getGrammar: () => ({ scopeName }), getPath: () => __filename });
   const js = editor("source.js");
   const py = editor("source.python");

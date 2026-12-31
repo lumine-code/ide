@@ -13,6 +13,8 @@ export interface ServerLaunch {
   host?: string;
   port?: number;
   version?: string;
+  /** Features that can warrant waiting for this launch before initialize completes. */
+  startupFeatures?: LanguageServerFeature[];
   /** Absolute directory for a file-based vscode-jsonrpc cancellation channel. */
   fileCancellationFolder?: string;
 }

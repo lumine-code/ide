@@ -56,6 +56,22 @@ const sessionWith = (result, capabilities = {}) => ({
 });
 
 describe("ContextHelpProvider", () => {
+  it("starts hover on each ready server and retains registration order", async () => {
+    const starting = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    const first = sessionWith({ contents: "first" });
+    const second = sessionWith(null);
+    const request = mock.method(second, "request", () => reply.promise);
+    const manager = managerWith(first, second);
+    manager.sessionsForEditorWhenReady = () => [starting.promise, Promise.resolve(second)];
+    const pending = new ContextHelpProvider(manager).getHelp(stubEditor, { row: 0, column: 1 });
+    await Promise.resolve();
+    assert.equal(request.mock.callCount(), 1);
+    reply.resolve({ contents: "second" });
+    starting.resolve(first);
+    const result = await pending;
+    assert.equal(result.contents.value, "first\n\n---\n\nsecond");
+  });
   const hoverFor = (result) =>
     new ContextHelpProvider(managerWith(sessionWith(result))).getHelp(stubEditor, {
       row: 0,
