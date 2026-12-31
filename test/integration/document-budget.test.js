@@ -26,6 +26,9 @@ describe("language-server document allocation budgets", () => {
     lumine.config.set(Budget.SETTING, 1);
     editor = lumine.workspace.buildTextEditor();
     editor.setText("small source");
+    // Resource registration can finish before the editor's Tree-sitter load.
+    // Settle it before budget mocks and teardown can retire this grammar.
+    assert.ok(await editor.whenGrammarSettled(), "plain text grammar should be ready");
     manager = new LanguageServerManager();
     mock.method(manager, "uriForEditor", () => uri);
     session = {
