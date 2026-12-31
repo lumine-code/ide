@@ -241,6 +241,65 @@ describe("SemanticTokensProvider", () => {
     }
   });
 
+  it("keeps relative positions across turns even when entire batches are hidden", async () => {
+    const data = [];
+    for (let i = 0; i < 18000; i++) data.push(i === 9000 ? 2 : 0, 1, 1, 1, 2);
+    const session = makeSession(() => ({ data, resultId: "full" }));
+    let turns = 0;
+    session.responseProjection = () => ({
+      isCurrent: () => true,
+      fromServerRange: ([[row, column]]) => {
+        if (row === 0 && column === 1) require("node:timers").setImmediate(() => turns++);
+        if (column < 9000) return null;
+        return { start: { row, column }, end: { row, column: column + 1 } };
+      },
+    });
+    provider = new SemanticTokensProvider(makeManager(session));
+    const expected = [0, 2].map((row) => ({
+      row,
+      column: 9000,
+      length: 1,
+      type: "variable",
+      modifiers: ["deprecated"],
+    }));
+    assert.deepEqual(await provider.semanticTokens(editor), expected);
+    assert.equal(turns, 1);
+    assert.equal(provider.caches.get(editor).resultId, "full");
+    assert.deepEqual(await provider.semanticTokensInRange(editor, [0, 2]), expected);
+    assert.equal(turns, 2);
+    assert.equal(provider.caches.has(editor), false);
+  });
+
+  it("retires projected full and range work before decoding the rest of the response", async () => {
+    const data = Array.from({ length: 20000 }, () => [0, 1, 1, 0, 0]).flat();
+    const session = makeSession(() => ({ data, resultId: "interrupted" }));
+    const controller = new AbortController();
+    let mapped = 0;
+    let valid = true;
+    let interrupt = () => controller.abort();
+    session.responseProjection = () => ({
+      isCurrent: () => valid,
+      fromServerRange: () => {
+        if (++mapped === 1) require("node:timers").setImmediate(interrupt);
+        return null;
+      },
+    });
+    provider = new SemanticTokensProvider(makeManager(session));
+    assert.equal(await provider.semanticTokens(editor, { signal: controller.signal }), null);
+    assert.ok(mapped > 0 && mapped < 20000);
+    assert.equal(provider.caches.has(editor), false);
+
+    mapped = 0;
+    interrupt = () => {
+      valid = false;
+    };
+    await assert.rejects(provider.semanticTokensInRange(editor, [0, 1]), {
+      code: "PROJECTION_STALE",
+    });
+    assert.ok(mapped > 0 && mapped < 20000);
+    assert.equal(provider.caches.has(editor), false);
+  });
+
   it("decodes complete records only and keeps modifier arrays independent", () => {
     provider = new SemanticTokensProvider(makeManager(null));
     const tokens = provider.decode([0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 3, 1, 3, 0, 1], LEGEND);
