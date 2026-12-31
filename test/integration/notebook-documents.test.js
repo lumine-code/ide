@@ -203,6 +203,163 @@ describe("NotebookDocuments against a fake server", () => {
     );
   });
 
+  it("hands off only the changed editor bindings while scrolling an unchanged notebook", async (t) => {
+    registerFakeAdapter({ capabilities: { notebookDocumentSync: RUFF_SYNC } });
+    const cells = Array.from({ length: 240 }, (_, index) => ({
+      id: String(index),
+      kind: index % 5 === 0 ? "markup" : "code",
+      scopeName: "text.plain",
+      text: "value " + index,
+      editors: [],
+    }));
+    const current = buildCellEditor(cells[1].text);
+    const exiting = buildCellEditor(cells[2].text);
+    const entering = buildCellEditor(cells[197].text);
+    cells[1].editors = [current];
+    cells[2].editors = [exiting];
+    const bridge = notebooks.open({ filePath: notebookPath, cells, editorForCell: () => null });
+    await bridge.attached;
+    const [record] = notebooks.records;
+    const documents = manager.workspaceDocuments;
+    const stable = documents.bindingFor(current);
+    const unchanged = documents.bindingForUri(bridge.uriForCell("3"));
+    const bind = t.mock.method(documents, "bindUri");
+    const prepare = t.mock.method(record, "toNotebookCell");
+    const next = cells.map((cell) => ({ ...cell, editors: cell.editors.slice() }));
+    next[2].editors = [];
+    next[197].editors = [entering];
+    await bridge.updateCells(next);
+    assert.ok(documents.bindingFor(current) === stable, "retained the active binding");
+    assert.ok(
+      documents.bindingForUri(bridge.uriForCell("3")) === unchanged,
+      "kept the stored cell",
+    );
+    assert.equal(documents.bindingFor(exiting), null);
+    assert.equal(documents.bindingForUri(bridge.uriForCell("2")).editor, null);
+    assert.ok(documents.bindingForUri(bridge.uriForCell("197")).editor === entering, "new editor");
+    assert.equal(bind.mock.callCount(), 2);
+    assert.equal(prepare.mock.callCount(), 0, "no structural change or new open frame");
+    assert.equal((await ofMethod("notebookDocument/didChange")).length, 0);
+
+    entering.insertText("new ");
+    const changes = await ofMethod("notebookDocument/didChange");
+    assert.equal(changes.length, 1);
+    const [{ document }] = changes[0].params.change.cells.textContent;
+    assert.deepEqual(document, { uri: bridge.uriForCell("197"), version: 2 });
+  });
+
+  it("restores disconnected routes after another bridge to the same notebook closes", async () => {
+    const cells = [
+      { kind: "code", id: "stored", text: "example" },
+      { kind: "code", id: "active", editor: buildCellEditor("visible") },
+    ];
+    const options = { filePath: notebookPath, cells };
+    const bridge = notebooks.open(options);
+    await bridge.attached;
+    const [record] = notebooks.records;
+    const next = notebooks.open({ ...options, cells: cells.map(({ id, kind }) => ({ id, kind })) });
+    await next.attached;
+    next.dispose();
+    await bridge.updateCells(cells);
+    for (const { id, editor } of cells) {
+      const binding = manager.workspaceDocuments.bindingForUri(bridge.uriForCell(id));
+      assert.ok(binding?.record === record, "restored the route for " + id);
+      assert.ok(binding.editor === (editor ?? null), "restored the editor for " + id);
+    }
+  });
+
+  it("owns the editor order passed to a queued split update", async () => {
+    const editor = buildCellEditor("a");
+    const other = buildCellEditor("b");
+    const cells = [{ id: "shared", kind: "code", editors: [editor] }];
+    const bridge = notebooks.open({ filePath: notebookPath, cells });
+    await bridge.attached;
+    const uri = bridge.uriForCell("shared");
+    cells[0].editors.push(other);
+    const update = bridge.updateCells(cells);
+    cells[0].editors.reverse();
+    await update;
+    const documents = manager.workspaceDocuments;
+    assert.ok(documents.bindingForUri(uri).editor === editor, "preserved the queued primary");
+    assert.ok(documents.bindingFor(other) === documents.bindingFor(editor), "registered both");
+    await bridge.updateCells(cells);
+    assert.ok(documents.bindingForUri(uri).editor === other, "published the next primary");
+    editor.destroy();
+    assert.ok(documents.resolveUri(uri).editor === other, "retained the live split");
+  });
+
+  it("rechecks projected lengths, languages and limits after reusing an open frame", async () => {
+    const cell = { id: "stored", kind: "code", scopeName: "text.plain", text: "abc" };
+    const bridge = notebooks.open({ filePath: notebookPath, cells: [cell] });
+    await bridge.attached;
+    const [record] = notebooks.records;
+    const original = record.transportBudget.length;
+    await bridge.updateCells([{ ...cell }]);
+    assert.equal(record.transportBudget.length, original);
+    await bridge.updateCells([{ ...cell, scopeName: "source.longer-language" }]);
+    assert.ok(record.transportBudget.length > original);
+    await bridge.updateCells([cell]);
+    assert.equal(record.transportBudget.length, original);
+    record.projectedLengths.set(cell.id, 500);
+    assert.ok(notebooks.refreshTransportBudget(record));
+    assert.ok(record.transportBudget.length > original);
+    notebooks.messageBudget.maxUnits = original;
+    assert.equal(notebooks.refreshTransportBudget(record), false);
+    record.projectedLengths.clear();
+    assert.ok(notebooks.refreshTransportBudget(record));
+    assert.equal(record.transportBudget.length, original);
+    notebooks.messageBudget.maxValues = 1;
+    assert.equal(notebooks.refreshTransportBudget(record), false);
+  });
+
+  it("uses the surviving split when the queued primary closes before synchronization", async () => {
+    registerFakeAdapter({ capabilities: { notebookDocumentSync: RUFF_SYNC } });
+    const active = { id: "a", kind: "code", editor: buildCellEditor("a") };
+    const stored = { id: "b", kind: "code", scopeName: "text.plain", text: "b" };
+    const bridge = notebooks.open({ filePath: notebookPath, cells: [active, stored] });
+    await bridge.attached;
+    const closing = buildCellEditor("b");
+    const survivor = buildCellEditor("b");
+    const pending = bridge.updateCells([active, { ...stored, editors: [closing, survivor] }]);
+    closing.destroy();
+    await pending;
+    const uri = bridge.uriForCell(stored.id);
+    const document = theSession().documents.get(C.uriKey(uri));
+    assert.ok(document?.editor === survivor, "the language server follows the surviving editor");
+    assert.ok(
+      manager.workspaceDocuments.resolveUri(uri)?.editor === survivor,
+      "edits have a target",
+    );
+    survivor.insertText("!");
+    const changes = await ofMethod("notebookDocument/didChange");
+    const last = changes.at(-1)?.params.change.cells.textContent?.[0];
+    assert.equal(last?.document.uri, uri);
+    assert.equal(last.changes[0].text, "!");
+  });
+
+  it("charges both cells when two editors share a buffer after scrolling", async () => {
+    const first = buildCellEditor("x");
+    const second = lumine.workspace.buildTextEditor({ buffer: first.getBuffer() });
+    editors.push(second);
+    const cells = [
+      { kind: "code", id: "a", scopeName: "text.plain", editor: first },
+      { kind: "code", id: "b", scopeName: "text.plain", text: "x" },
+    ];
+    const bridge = notebooks.open({ filePath: notebookPath, cells });
+    await bridge.attached;
+    const [record] = notebooks.records;
+    const initial = record.transportBudget.length;
+    await bridge.updateCells([cells[0], { ...cells[1], editor: second }]);
+    assert.equal(record.transportBudget.length, initial);
+    first.insertText("!");
+    assert.equal(record.transportBudget.length, initial + 12);
+    first.undo();
+    assert.equal(record.transportBudget.length, initial);
+    await bridge.updateCells(cells);
+    first.insertText("!");
+    assert.equal(record.transportBudget.length, initial + 6);
+  });
+
   it("rechecks mutable metadata before sending a text-only edit", async () => {
     notebooks.dispose();
     notebooks = new NotebookDocuments(manager, { maxUnits: 20000 });

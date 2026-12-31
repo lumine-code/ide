@@ -71,6 +71,19 @@ describe("ide converters", () => {
       // Different cells of one notebook stay different keys.
       assert.notEqual(C.uriKey(`${client.slice(0, -1)}2`), C.uriKey(client));
     });
+    it("keeps the path and fragment separate when a notebook key is used again", () => {
+      const file = path.resolve("a # b", "report%20.ipynb");
+      for (const id of ["C1", "C%23", "C#", "C/", "ą%25", "x%ZZ", "x%"]) {
+        const key = C.uriKey(C.cellUri(file, id));
+        C.uriKey(C.cellUri(path.resolve("another.ipynb"), id));
+        assert.equal(C.uriKey(key), key);
+        assert.deepEqual(C.parseCellUri(key), { notebookPath: file, cellId: id });
+      }
+      const nested = C.cellUri(file + "#other.ipynb", "C");
+      const literal = C.cellUri(file, "other.ipynb#C");
+      assert.notEqual(C.uriKey(nested), C.uriKey(literal));
+      assert.notEqual(C.uriKey(C.cellUri(file, "C%23")), C.uriKey(C.cellUri(file, "C#")));
+    });
   });
 
   describe("cell URIs", () => {

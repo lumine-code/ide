@@ -36,6 +36,23 @@ describe("server document file identities", () => {
     assert.equal(map.get(C.cellUri(notebook.toLowerCase(), "Cell")), undefined);
     assert.equal(map.get(cell), "cell");
   });
+  it("resolves escaped cell URIs across both raw and normalized document lookups", () => {
+    const map = new DocumentMap(false);
+    const file = path.resolve("document-identities", "notes%20 #1.ipynb");
+    const one = C.cellUri(file, "v%23");
+    const two = C.cellUri(file, "v#");
+    map.set(one, 1);
+    map.set(C.uriKey(two), 2);
+    assert.equal(map.get(C.uriKey(one)), 1);
+    assert.equal(map.get(two), 2);
+    const changes = map.observeIdentityChanges();
+    map.delete(C.uriKey(one));
+    assert.ok(changes.hasChanged(one));
+    assert.ok(!changes.hasChanged(two));
+    changes.dispose();
+    assert.equal(map.size, 1);
+    assert.equal(map.get(two), 2);
+  });
 });
 
 describe("shared language-server document ownership", () => {
