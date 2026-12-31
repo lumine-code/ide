@@ -45,6 +45,9 @@ describe("language-server document reveals", () => {
 
   describe("a local file link from a document", () => {
     let documentPane, documentItem, window, resultPane, state, navigation, opened, open;
+    // The native menu can ask the focused window for its document while a
+    // pending reveal switches between the two window identities.
+    const makeWindow = () => ({ isDestroyed: () => false, getDocument: () => document });
     const params = {
       uri: "file:linked",
       takeFocus: true,
@@ -59,7 +62,7 @@ describe("language-server document reveals", () => {
         targetDestroyed: false,
         hasFocus: true,
       };
-      window = { isDestroyed: () => false };
+      window = makeWindow();
       documentItem = {};
       const container = {
         getWindow: () => window,
@@ -125,7 +128,7 @@ describe("language-server document reveals", () => {
     for (const [label, changeFocus] of [
       ["pane", (state) => (state.activePane = {})],
       ["item", (state) => (state.activeItem = {})],
-      ["window", (state) => (state.focusedWindow = {})],
+      ["window", (state) => (state.focusedWindow = makeWindow())],
       ["focus within the same window", (state) => (state.hasFocus = false)],
       ["activation ownership", (state) => (state.activationCurrent = false)],
     ]) {
