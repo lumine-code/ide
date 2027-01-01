@@ -120,6 +120,73 @@ describe("language-server document allocation budgets", () => {
     assert.equal(editor.getGrammar(), grammar);
   });
 
+  it("retires the shared size observer with the last split and watches new files once", () => {
+    const first = manager.budgetSubscription;
+    const removed = mock.method(first, "dispose");
+    const split = editor.copy();
+    const refresh = mock.method(manager, "refreshDocumentAvailability");
+    manager.watchEditor(split);
+    manager.watchEditor(split);
+    assert.ok(manager.budgetSubscription === first, "only one observer for both views");
+    editor.destroy();
+    assert.equal(removed.mock.callCount(), 0);
+    assert.equal(manager.editorSubscriptions.size, 1);
+    refresh.mock.resetCalls();
+    lumine.config.set(Budget.SETTING, 2);
+    assert.equal(refresh.mock.callCount(), 1);
+    assert.ok(
+      refresh.mock.calls[0].arguments[0] === split,
+      "change goes only to the remaining split",
+    );
+    split.destroy();
+    assert.equal(removed.mock.callCount(), 1);
+    assert.equal(manager.editorSubscriptions.size, 0);
+    refresh.mock.resetCalls();
+    lumine.config.set(Budget.SETTING, 3);
+    assert.equal(refresh.mock.callCount(), 0);
+    const next = lumine.workspace.buildTextEditor();
+    try {
+      manager.watchEditor(next);
+      assert.ok(
+        manager.budgetSubscription && manager.budgetSubscription !== first,
+        "new editor starts a fresh watch",
+      );
+      refresh.mock.resetCalls();
+      lumine.config.set(Budget.SETTING, 4);
+      assert.equal(refresh.mock.callCount(), 1);
+      assert.ok(
+        refresh.mock.calls[0].arguments[0] === next,
+        "change goes to the replacement editor",
+      );
+    } finally {
+      next.destroy();
+    }
+    assert.equal(removed.mock.callCount(), 1);
+  });
+
+  it("keeps a budget notification that closes the last file out of a replacement watch", () => {
+    const next = lumine.workspace.buildTextEditor();
+    const refresh = mock.method(manager, "refreshDocumentAvailability", (target) => {
+      if (target === editor) {
+        editor.destroy();
+        manager.watchEditor(next);
+      }
+    });
+    try {
+      lumine.config.set(Budget.SETTING, 2);
+      assert.equal(refresh.mock.callCount(), 1);
+      assert.ok(refresh.mock.calls[0].arguments[0] === editor, "only the original watch ran");
+      lumine.config.set(Budget.SETTING, 3);
+      assert.equal(refresh.mock.callCount(), 2);
+      assert.ok(
+        refresh.mock.calls[1].arguments[0] === next,
+        "the new watch handles the next change",
+      );
+    } finally {
+      next.destroy();
+    }
+  });
+
   it("checks a shared budget once and keeps watching after the original view closes", () => {
     const original = lumine.workspace.buildTextEditor();
     original.setText("source");
